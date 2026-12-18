@@ -1,0 +1,12 @@
+.env
+node_modules/
+sessions/
+dist/
+*.log
+.DS_Store
+
+# safety check report artifact
+backstage-safety-report.html
+
+# bun build cache junk
+.*.bun-build

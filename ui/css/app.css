@@ -1,0 +1,169 @@
+/* BACKSTAGE — app shell styles. Dark theme, red accent, system fonts only. */
+
+:root {
+  --bg: #111213;        /* near-black page background */
+  --panel: #1b1c1f;     /* panels / sidebar / bars */
+  --panel-2: #232429;   /* raised surfaces */
+  --border: #2a2b30;
+  --text: #eaeaec;
+  --muted: #9a9aa2;
+  --accent: #e63946;    /* default brand red */
+  --accent-dim: rgba(230, 57, 70, 0.12);
+  --ok: #58c26a;
+  --warn: #e0b341;
+  --sidebar-w: 210px;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+               Helvetica, Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+a { color: inherit; }
+
+/* ---- sidebar (fixed 210px) -------------------------------------------- */
+
+.sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: var(--sidebar-w);
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  padding-bottom: 12px;
+  z-index: 10;
+}
+
+.brandmark {
+  padding: 18px 16px 8px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.brandmark .dot { color: var(--accent); }
+
+.nav-group-label {
+  padding: 14px 16px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+
+.nav-item {
+  display: block;
+  padding: 6px 16px;
+  color: var(--text);
+  text-decoration: none;
+  border-left: 2px solid transparent;
+}
+
+.nav-item:hover {
+  background: var(--accent-dim);
+  color: #fff;
+}
+
+.nav-item:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.nav-item.active {
+  color: var(--accent);
+  border-left-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+/* ---- main panel (fills the rest) --------------------------------------- */
+
+#panel {
+  margin-left: var(--sidebar-w);
+  padding: 28px 32px 64px;
+  max-width: 980px;
+}
+
+.panel-title {
+  margin: 0 0 14px;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.lede {
+  color: var(--muted);
+  max-width: 580px;
+}
+
+.tool-list {
+  margin: 18px 0;
+  padding-left: 20px;
+  color: var(--muted);
+  max-width: 580px;
+}
+
+.tool-list li { margin: 4px 0; }
+.tool-list strong { color: var(--text); }
+
+.bridge-note {
+  margin-top: 22px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  max-width: 580px;
+  font-size: 13px;
+}
+
+.todo {
+  margin-top: 18px;
+  padding: 18px 20px;
+  max-width: 420px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--muted);
+}
+
+/* ---- status bar footer -------------------------------------------------- */
+
+.statusbar {
+  position: fixed;
+  left: var(--sidebar-w);
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 16px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  z-index: 20;
+}
+
+.pill {
+  display: inline-block;
+  padding: 1px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.pill.ok   { color: var(--ok);   border-color: rgba(88, 194, 106, 0.45); }
+.pill.warn { color: var(--warn); border-color: rgba(224, 179, 65, 0.45); }
+.pill.err  { color: var(--accent); border-color: rgba(230, 57, 70, 0.55); }

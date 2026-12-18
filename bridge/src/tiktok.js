@@ -1,0 +1,38 @@
+// The churn box, socket half. Everything TikTok-specific lives in this file
+// pair (normalize.js + this) and speaks only the internal schema. When TikTok
+// breaks signing, only this file changes.
+// API verified against tiktok-live-connector 2.6.0 (modern ts-rewrite):
+// TikTokLiveConnection, WebcastEvent.CHAT/GIFT/LIKE, ControlEvent.ERROR,
+// signApiKey option, listeners registered BEFORE connect().
+import { ControlEvent, TikTokLiveConnection, WebcastEvent } from 'tiktok-live-connector';
+import { normChat, normGift, normLike, normFollow, normShare, normSubscribe } from './normalize.js';
+
+const now = () => Date.now();
+
+export function connect(handle, { emit, status, signApiKey } = {}) {
+  const conn = new TikTokLiveConnection(handle, {
+    enableExtendedGiftInfo: true,
+    ...(signApiKey ? { signApiKey } : {}),
+  });
+  // Register listeners BEFORE connect(): the initial signing response can
+  // emit events before the connect() promise resolves (per 2.6.0 docs).
+  conn.on(WebcastEvent.CHAT, e => emit(normChat(e)));
+  conn.on(WebcastEvent.GIFT, e => emit(normGift(e)));
+  conn.on(WebcastEvent.LIKE, e => emit(normLike(e)));
+  if (WebcastEvent.FOLLOW)    conn.on(WebcastEvent.FOLLOW,    e => emit(normFollow(e)));
+  if (WebcastEvent.SHARE)     conn.on(WebcastEvent.SHARE,     e => emit(normShare(e)));
+  if (WebcastEvent.SUBSCRIBE) conn.on(WebcastEvent.SUBSCRIBE, e => emit(normSubscribe(e)));
+  if (ControlEvent.ERROR) {
+    conn.on(ControlEvent.ERROR, e => emit({ type: 'system', text: 'error: ' + (e?.info ?? 'unknown'), ts: now() }));
+  }
+  if (ControlEvent.CONNECTED) {
+    conn.on(ControlEvent.CONNECTED, () => { status?.('connected'); });
+  }
+  if (ControlEvent.DISCONNECTED) {
+    conn.on(ControlEvent.DISCONNECTED, () => {
+      status?.('reconnecting');
+      emit({ type: 'system', text: 'reconnecting', ts: now() });
+    });
+  }
+  return conn.connect().then(state => { status?.('connected'); return state; });
+}

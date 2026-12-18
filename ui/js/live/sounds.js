@@ -1,0 +1,161 @@
+// BACKSTAGE — WebAudio sound bank (Phase 3).
+//
+// makeSounds() immediately synthesizes three fallbacks with
+// OfflineAudioContext (no files, no network): chime, airhorn, pop — so
+// rule actions work out of the box. Custom sounds land via load(id, url):
+// fetch + decodeAudioData + cache, replacing the synth default for that
+// id. Browsers start every AudioContext suspended until a user gesture,
+// so unlock() resumes it and is wired to the FIRST document click (once).
+// play() is an honest no-op — warn + false — when the id is not loaded or
+// the context is still suspended.
+//
+// Browser-only module (never imported by node tests).
+
+export const SOUND_IDS = ['chime', 'airhorn', 'pop'];
+
+export function makeSounds() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new Ctx();
+  const cache = new Map(); // id -> AudioBuffer
+
+  // -- synthesized fallbacks ------------------------------------------------
+
+  // Render a short buffer offline: build(ctx-free graph) gets an
+  // OfflineAudioContext and wires whatever it needs into .destination.
+  function render(durSec, build) {
+    const sampleRate = 44100;
+    const offline = new OfflineAudioContext(1, Math.ceil(sampleRate * durSec), sampleRate);
+    build(offline);
+    return offline.startRendering();
+  }
+
+  // chime: sine sweep 880 -> 1760 with an exponential decay tail.
+  function synthChime() {
+    return render(1.0, (offline) => {
+      const t0 = offline.currentTime;
+      const osc = offline.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, t0);
+      osc.frequency.exponentialRampToValueAtTime(1760, t0 + 0.85);
+      const gain = offline.createGain();
+      gain.gain.setValueAtTime(0.5, t0);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.95);
+      osc.connect(gain).connect(offline.destination);
+      osc.start(t0);
+      osc.stop(t0 + 1.0);
+    });
+  }
+
+  // airhorn: a stack of three sawtooths gated on/off three times.
+  function synthAirhorn() {
+    return render(1.05, (offline) => {
+      const t0 = offline.currentTime;
+      const master = offline.createGain();
+      master.gain.setValueAtTime(0.0001, t0);
+      for (let i = 0; i < 3; i++) {
+        const gateAt = t0 + i * 0.35; // 0.28s on, 0.07s off, three times
+        master.gain.setValueAtTime(0.35, gateAt);
+        master.gain.setValueAtTime(0.0001, gateAt + 0.28);
+      }
+      for (const freq of [392, 466, 587]) {
+        const osc = offline.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, t0);
+        osc.connect(master);
+        osc.start(t0);
+        osc.stop(t0 + 1.05);
+      }
+      master.connect(offline.destination);
+    });
+  }
+
+  // pop: a 60ms decaying noise burst plus a short sine blip under it.
+  function synthPop() {
+    return render(0.25, (offline) => {
+      const t0 = offline.currentTime;
+      const rate = 44100;
+      const len = Math.ceil(rate * 0.06);
+      const noise = offline.createBuffer(1, len, rate);
+      const data = noise.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      const burst = offline.createBufferSource();
+      burst.buffer = noise;
+      const burstGain = offline.createGain();
+      burstGain.gain.value = 0.5;
+      burst.connect(burstGain).connect(offline.destination);
+      burst.start(t0);
+
+      const osc = offline.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(400, t0);
+      osc.frequency.exponentialRampToValueAtTime(150, t0 + 0.12);
+      const gain = offline.createGain();
+      gain.gain.setValueAtTime(0.5, t0);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.22);
+      osc.connect(gain).connect(offline.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.24);
+    });
+  }
+
+  const synths = { chime: synthChime, airhorn: synthAirhorn, pop: synthPop };
+  for (const id of SOUND_IDS) {
+    synths[id]()
+      .then((buffer) => {
+        if (!cache.has(id)) cache.set(id, buffer); // a load()ed file wins
+      })
+      .catch((err) => console.warn('[sounds] synth "' + id + '" failed:', err));
+  }
+
+  // -- public API ------------------------------------------------------------
+
+  /**
+   * Fetch + decode a sound file into the bank (replaces the synth default
+   * for that id).
+   * @param {string} id
+   * @param {string} url
+   * @returns {Promise<AudioBuffer>}
+   */
+  async function load(id, url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('sounds.load("' + id + '"): HTTP ' + res.status);
+    const bytes = await res.arrayBuffer();
+    const buffer = await ctx.decodeAudioData(bytes);
+    cache.set(id, buffer);
+    return buffer;
+  }
+
+  /**
+   * Play a cached sound. Honest no-op: warns and returns false when the id
+   * was never loaded or the context is still suspended.
+   * @param {string} id
+   * @param {number} [gain=1]
+   * @returns {boolean} true when a sound was actually scheduled
+   */
+  function play(id, gain = 1) {
+    const buffer = cache.get(id);
+    if (!buffer) {
+      console.warn('[sounds] play("' + id + '"): not loaded');
+      return false;
+    }
+    if (ctx.state === 'suspended') {
+      console.warn('[sounds] play("' + id + '"): context suspended (needs a click to unlock)');
+      return false;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const out = ctx.createGain();
+    out.gain.value = gain;
+    src.connect(out).connect(ctx.destination);
+    src.start();
+    return true;
+  }
+
+  /** Resume a suspended context (safe to call repeatedly). */
+  function unlock() {
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  }
+  document.addEventListener('click', unlock, { once: true });
+
+  return { ids: SOUND_IDS.slice(), load, play, unlock };
+}

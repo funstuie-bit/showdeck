@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>BACKSTAGE</title>
+  <link rel="stylesheet" href="css/app.css">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <nav class="sidebar" aria-label="Tool groups">
+    <div class="brandmark">BACKSTAGE<span class="dot">.</span></div>
+
+    <div class="nav-group">
+      <div class="nav-group-label">HOME</div>
+      <a class="nav-item" href="#/home">Home</a>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-group-label">MAKE</div>
+      <a class="nav-item" href="#/overlay">Overlay</a>
+      <a class="nav-item" href="#/scene">Scene</a>
+      <a class="nav-item" href="#/thumb">Thumbnail</a>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-group-label">POST</div>
+      <a class="nav-item" href="#/clips">Clips</a>
+      <a class="nav-item" href="#/post">Post</a>
+      <a class="nav-item" href="#/calendar">Calendar</a>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-group-label">PROTECT</div>
+      <a class="nav-item" href="#/safety">Safety</a>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-group-label">LIVE</div>
+      <a class="nav-item" href="#/live">Live Panel</a>
+    </div>
+  </nav>
+
+  <main id="panel"></main>
+
+  <footer class="statusbar">
+    <div id="bridge-status" class="pill">bridge: checking...</div>
+  </footer>
+</body>
+</html>

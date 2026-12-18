@@ -1,0 +1,9 @@
+{
+  "name": "backstage-bridge",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "tiktok-live-connector": "^2.6.0",
+    "ws": "^8.23.3"
+  }
+}
