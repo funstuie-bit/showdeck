@@ -17,7 +17,7 @@ import { push as histPush, undo as histUndo, redo as histRedo } from '../core/hi
 import { newLayer, sortLayers, cloneLayers, layerBox, LAYER_TYPES } from '../core/layers.js';
 import { renderDOM } from '../core/render-dom.js';
 import { imagesReady, exportPNG } from '../core/render-canvas.js';
-import { PRESETS } from '../core/presets.js';
+import { PRESETS, PRESET_META } from '../core/presets.js';
 
 // ---- constants -----------------------------------------------------------
 
@@ -135,6 +135,48 @@ const CSS = `
 }
 .ov-props-footer { margin-top: 12px; display: flex; gap: 6px; }
 .ov-hidden { display: none; }
+/* Preset gallery modal — same tokens as the rest of the editor. */
+.ov-gallery-backdrop {
+  position: fixed; inset: 0; z-index: 60;
+  background: rgba(0, 0, 0, 0.62);
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+}
+.ov-gallery {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  width: min(880px, 100%); max-height: min(84vh, 760px);
+  display: flex; flex-direction: column; overflow: hidden;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
+}
+.ov-gallery-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 16px; border-bottom: 1px solid var(--border); flex: none;
+}
+.ov-gallery-title { font-size: 14px; font-weight: 700; letter-spacing: 0.02em; }
+.ov-gallery-body { overflow-y: auto; padding: 4px 16px 18px; }
+.ov-gallery-group-label {
+  font-size: 10px; font-weight: 600; letter-spacing: 0.12em;
+  color: var(--muted); margin: 14px 0 8px;
+}
+.ov-gallery-group-label:first-child { margin-top: 10px; }
+.ov-gallery-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 10px;
+}
+.ov-gallery-card {
+  display: flex; flex-direction: column; gap: 6px; text-align: left;
+  background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 10px;
+  padding: 8px; font: inherit; cursor: pointer;
+}
+.ov-gallery-card:hover { border-color: var(--accent); background: var(--accent-dim); }
+.ov-gallery-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ov-gallery-preview {
+  width: 176px; height: 99px; flex: none; align-self: center;
+  border-radius: 6px; overflow: hidden; background: #000;
+}
+.ov-gallery-card-label { font-size: 12.5px; font-weight: 700; }
+.ov-gallery-card-blurb { font-size: 11px; line-height: 1.35; color: var(--muted); }
 `;
 
 function ensureStyles() {
@@ -214,6 +256,7 @@ function buildOverlay(panel) {
   let layers = cloneLayers(PRESETS['starting-soon']);
   let selId = null;
   let drag = null;
+  let galleryOpen = false; // preset gallery modal is open (it owns Esc while true)
   let geomRefs = {}; // x/y range inputs in the props panel (synced while dragging)
 
   // -- listener bookkeeping: everything on window/document removes itself
@@ -228,21 +271,17 @@ function buildOverlay(panel) {
     if (root.isConnected) return true;
     for (const [target, type, fn] of bound) target.removeEventListener(type, fn);
     bound.length = 0;
+    closeGallery(); // never leave an orphaned modal on document.body
     return false;
   }
 
-  // ---- toolbar: preset dropdown + undo/redo ------------------------------
+  // ---- toolbar: preset gallery button + undo/redo ------------------------
   const toolbar = el('div', 'ov-toolbar');
   toolbar.appendChild(el('h1', 'panel-title', 'Overlay'));
 
-  const presetSelect = document.createElement('select');
-  presetSelect.id = 'ov-preset';
-  presetSelect.title = 'load a preset layout';
-  presetSelect.appendChild(option('', '— load preset —'));
-  for (const name of Object.keys(PRESETS)) presetSelect.appendChild(option(name, name));
-  presetSelect.value = 'starting-soon';
-  presetSelect.addEventListener('change', () => loadPreset(presetSelect.value));
-  toolbar.appendChild(presetSelect);
+  const galleryBtn = btn('ov-btn', '\u2726 Add from preset', openGallery, 'browse the preset gallery');
+  galleryBtn.id = 'ov-gallery-btn';
+  toolbar.appendChild(galleryBtn);
 
   const undoBtn = btn('ov-btn', '\u21B6 undo', doUndo, 'undo (ctrl/cmd+z)');
   undoBtn.id = 'ov-undo';
@@ -374,7 +413,6 @@ function buildOverlay(panel) {
   const newBtn = btn('ov-btn', 'new', () => {
     layers = [];
     selId = null;
-    presetSelect.value = '';
     commit();
     renderAll();
     emitStatus('overlay: new empty layout', 'ok');
@@ -435,7 +473,6 @@ function buildOverlay(panel) {
         }
         layers = cloneLayers(clean);
         selId = null;
-        presetSelect.value = '';
         commit();
         renderAll();
         emitStatus('overlay: layout imported (' + clean.length + ' layers)', 'ok');
@@ -674,6 +711,89 @@ function buildOverlay(panel) {
     emitStatus('overlay: preset "' + name + '" loaded', 'ok');
   }
 
+  // ---- preset gallery modal ----------------------------------------------
+  // The toolbar dropdown grew into a modal: cards grouped by PRESET_META
+  // group, each with a live 176x99 mini preview rendered through the same
+  // renderDOM the stage uses — what the card shows is what an apply lands.
+  // Esc and backdrop clicks dismiss without applying; a card click runs the
+  // exact apply path the dropdown used (cloneLayers + history + rerender),
+  // so one undo steps back to the pre-apply layout.
+  const PREVIEW_W = 176; // 16:9 thumbnail of the 1280x720 design frame
+  const PREVIEW_H = 99;
+  const GROUP_ORDER = ['screens', 'lower-thirds', 'alerts', 'counters', 'frames'];
+  const GROUP_TITLES = {
+    screens: 'SCREENS',
+    'lower-thirds': 'LOWER THIRDS',
+    alerts: 'ALERTS',
+    counters: 'COUNTERS',
+    frames: 'FRAMES',
+  };
+
+  function closeGallery() {
+    if (!galleryOpen) return;
+    galleryOpen = false;
+    const backdrop = document.getElementById('ov-gallery');
+    if (backdrop) backdrop.remove();
+  }
+
+  function galleryCard(key) {
+    const meta = PRESET_META[key];
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'ov-gallery-card';
+    card.title = 'apply the "' + meta.label + '" preset';
+    const preview = el('div', 'ov-gallery-preview');
+    preview.setAttribute('aria-hidden', 'true');
+    card.appendChild(preview);
+    card.appendChild(el('div', 'ov-gallery-card-label', meta.label));
+    card.appendChild(el('div', 'ov-gallery-card-blurb', meta.blurb));
+    renderDOM(
+      cloneLayers(PRESETS[key]),
+      { w: PREVIEW_W, h: PREVIEW_H, brand: brand.get() },
+      preview,
+    );
+    card.addEventListener('click', () => {
+      loadPreset(key); // the apply path the dropdown used, history included
+      closeGallery();
+    });
+    return card;
+  }
+
+  function openGallery() {
+    if (galleryOpen) return;
+    galleryOpen = true;
+    const backdrop = el('div', 'ov-gallery-backdrop');
+    backdrop.id = 'ov-gallery';
+    const dialog = el('div', 'ov-gallery');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('aria-label', 'Preset gallery');
+
+    const head = el('div', 'ov-gallery-head');
+    head.appendChild(el('div', 'ov-gallery-title', 'Preset gallery'));
+    const closeBtn = btn('ov-btn', '\u2715 close', closeGallery, 'close without applying (esc)');
+    closeBtn.id = 'ov-gallery-close';
+    head.appendChild(closeBtn);
+    dialog.appendChild(head);
+
+    const body = el('div', 'ov-gallery-body');
+    for (const group of GROUP_ORDER) {
+      const keys = Object.keys(PRESETS).filter((k) => PRESET_META[k].group === group);
+      if (!keys.length) continue;
+      body.appendChild(el('div', 'ov-gallery-group-label', GROUP_TITLES[group]));
+      const grid = el('div', 'ov-gallery-grid');
+      for (const key of keys) grid.appendChild(galleryCard(key));
+      body.appendChild(grid);
+    }
+    dialog.appendChild(body);
+    backdrop.appendChild(dialog);
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeGallery(); // backdrop: dismiss, no apply
+    });
+    document.body.appendChild(backdrop);
+    closeBtn.focus(); // esc is one keypress away; enter closes, never applies
+  }
+
   // ---- localStorage layouts ----------------------------------------------
   function refreshLoadSelect(keep) {
     loadSelect.replaceChildren(option('', '— load saved —'));
@@ -697,7 +817,6 @@ function buildOverlay(panel) {
     }
     layers = cloneLayers(store[name]);
     selId = null;
-    presetSelect.value = '';
     commit();
     renderAll();
     layoutName.value = name;
@@ -812,6 +931,14 @@ function buildOverlay(panel) {
   }
   function onKey(e) {
     if (!stillMounted()) return;
+    if (galleryOpen) {
+      // the modal owns the keyboard while open: esc dismisses, all else idle
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeGallery();
+      }
+      return;
+    }
     const typing = typingTarget(e);
     const k = (e.key || '').toLowerCase();
     if ((e.ctrlKey || e.metaKey) && !e.altKey && k === 'z' && !typing) {
