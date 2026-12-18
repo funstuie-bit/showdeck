@@ -1,4 +1,4 @@
-BACKSTAGE 0.1.0
+BACKSTAGE 0.2.0
 ================
 
 A creator toolkit for live streamers. It runs entirely on your machine.
@@ -10,22 +10,32 @@ scripts/run.windows.ps1 run the same bridge from source if you install
 Bun (bun.sh).
 
 WHAT IS HERE
+  BACKSTAGE.app   double-click this (Mac); the app opens in your browser
+  backstage.conf.example   rename to backstage.conf to save your settings
   ui/            the app (open it through the bridge, below)
   scripts/       launchers, the safety check, the packaging script
   sessions/      your stream logs appear here, one file per stream
   bridge/        the local server source (Bun/JavaScript, readable)
 
 START IT
-  Windows: double-click the BACKSTAGE shortcut after running
-           scripts/install.windows.ps1, or run scripts/run.windows.ps1
-  Mac:     sh scripts/start.sh --mock
-  Then open http://127.0.0.1:7777
+  Mac:     double-click BACKSTAGE.app
+           (first time only: macOS asks about an app from the internet.
+           Right-click BACKSTAGE.app, choose Open, then Open again.)
+  Windows: run scripts/install.windows.ps1 once, then use the BACKSTAGE
+           shortcut it makes (a plain-text script you can read first)
+  Either way your browser opens http://127.0.0.1:7777 by itself. No
+  terminal, no typing.
 
---mock fakes a live event stream so you can try every tool offline.
-To go live for real: sh scripts/start.sh --handle yourtiktokhandle
-(you must be live at that moment). TikTok blocks some home IPs from
-room lookups; a free eulerstream.dev key passed with --key makes the
-connection reliable. That is the only money involved, and it is optional.
+  To stop it: click "Stop the BACKSTAGE server" on the app's home page.
+
+GO LIVE
+  Rename backstage.conf.example to backstage.conf, remove the # before
+  handle= and put your TikTok username there. Start again; that is it.
+  You must be LIVE on TikTok at that moment.
+  TikTok blocks some home IPs from room lookups; a free eulerstream.dev
+  key pasted into the conf's key= line makes connects reliable. That is
+  the only money involved, and it is optional.
+  Never share backstage.conf once it has your key in it.
 
 HONEST LIMITS
   The TikTok LIVE connection is an unofficial community protocol, not a

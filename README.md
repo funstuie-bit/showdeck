@@ -24,6 +24,15 @@ attempted; TikTok's own room lookups are tried first and TikTok blocks some
 residential IPs, so if the connect fails, run `--mock` and check the error
 text it prints.
 
+## No terminal at all
+
+The release zip (built by `scripts/package.sh`) carries `BACKSTAGE.app`:
+double-click it, the bridge starts and your browser opens at the app by
+itself. The Home page has a "Stop the BACKSTAGE server" button so quitting
+needs no Terminal either. Persistent settings live in `backstage.conf`
+(template: `backstage.conf.example`; CLI flags beat the file, and it can
+hold your EulerStream key, so it is gitignored and never shared).
+
 ## What is in here
 
 - **ui/**: the app. Plain ES modules, no build step, no external fetches.

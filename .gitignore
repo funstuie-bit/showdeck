@@ -5,6 +5,10 @@ dist/
 *.log
 .DS_Store
 
+# user settings: backstage.conf can hold an EulerStream API key.
+# the shipped template is backstage.conf.example (committed, all comments).
+backstage.conf
+
 # safety check report artifact
 backstage-safety-report.html
 

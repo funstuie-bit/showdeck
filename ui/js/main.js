@@ -119,13 +119,47 @@ registerTool('home', {
     note.textContent =
       'Bridge status: ' +
       (statusEl ? statusEl.textContent : 'bridge: checking...') +
-      '. The bridge links this UI to the desktop companion app and is wired ' +
-      'up in a later phase.';
+      '. The bridge is the small local server that serves this page and ' +
+      'carries your live events; it stops when you stop it.';
+
+    // The newbie exit: stop the server from the page itself, so quitting
+    // never requires a Terminal or an Activity Monitor. /shutdown demands
+    // a custom header (X-Requested-With), which a foreign website cannot
+    // send without a CORS preflight this server never grants.
+    const stopWrap = document.createElement('p');
+    stopWrap.style.cssText = 'margin-top:22px';
+    const stopBtn = document.createElement('button');
+    stopBtn.type = 'button';
+    stopBtn.textContent = 'Stop the BACKSTAGE server';
+    stopBtn.style.cssText =
+      'padding:9px 16px;border-radius:9px;border:1px solid rgba(230,57,70,.5);' +
+      'background:rgba(230,57,70,.12);color:#ff8a93;font-weight:700;cursor:pointer';
+    stopBtn.addEventListener('click', async () => {
+      stopBtn.disabled = true;
+      stopBtn.textContent = 'stopping...';
+      let ok = false;
+      try {
+        const r = await fetch('/shutdown', {
+          method: 'POST',
+          headers: { 'X-Requested-With': 'backstage' },
+        });
+        ok = r.ok;
+      } catch {
+        ok = false;
+      }
+      note.textContent = ok
+        ? 'Server stopped. You can close this tab now.'
+        : 'Could not stop the bridge from here (it may already be gone). ' +
+          'Close the window or Terminal it started from.';
+      stopBtn.textContent = ok ? 'stopped' : 'stop failed';
+    });
+    stopWrap.appendChild(stopBtn);
 
     el.appendChild(h);
     el.appendChild(lede);
     el.appendChild(list);
     el.appendChild(note);
+    el.appendChild(stopWrap);
   },
 });
 

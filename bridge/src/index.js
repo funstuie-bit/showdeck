@@ -18,16 +18,37 @@
 
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { existsSync, readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { LOOPBACK_HOST, start } from './server.js';
 import { makeLog } from './log.js';
 import { startMock } from './mock.js';
 
 const DEFAULT_PORT = 7777;
 const DEFAULT_MOCK_RATE = 0.5; // events per second
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';
+
+/** Open the default browser at url. Fire-and-forget: a failure here is a
+ *  papercut (the URL is in the log line above it), never a boot failure.
+ *  Newbie path: run one command, the app appears. --no-open / NO_BROWSER=1
+ *  disables it; anything driving the bridge headlessly passes one. */
+function openBrowser(url) {
+  const mac = process.platform === 'darwin';
+  const win = process.platform === 'win32';
+  // Windows: `cmd /c start "" <url>` — the empty title arg keeps start from
+  // swallowing a URL that ever contains an &.
+  const argv = mac ? ['open', url] : win ? ['cmd', '/c', 'start', '', url] : ['xdg-open', url];
+  try {
+    const child = spawn(argv[0], argv.slice(1), { detached: true, stdio: 'ignore' });
+    child.unref();
+    console.log(`[ui] opening ${url} in your browser (--no-open disables this)`);
+  } catch (e) {
+    console.warn(`[ui] could not open a browser (${e && e.message ? e.message : e})`);
+  }
+}
 
 function parseArgs(argv) {
-  const args = { port: DEFAULT_PORT, mockRate: DEFAULT_MOCK_RATE, mock: false };
+  const args = {}; // only flags actually given; defaults merge in later
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     switch (flag) {
@@ -38,9 +59,12 @@ function parseArgs(argv) {
       case '--obs-pass':  args.obsPass = argv[++i]; break; // used in phase 3 (obs.js)
       case '--mock':      args.mock = true; break;
       case '--mock-rate': args.mockRate = Number(argv[++i]); break;
+      case '--no-open':   args.noOpen = true; break;
       case '--version':   console.log(`BACKSTAGE bridge ${APP_VERSION}`); process.exit(0); break;
       case '--help':
-        console.log('usage: bridge [--mock] [--mock-rate n] [--handle h] [--key k] [--port n] [--obs host:port] [--obs-pass pw]');
+        console.log('usage: bridge [--mock] [--mock-rate n] [--handle h] [--key k] [--port n] [--obs host:port] [--obs-pass pw] [--no-open]');
+        console.log('settings may also live in backstage.conf next to the bridge (handle, key, mock, port, mock-rate, no-open);');
+        console.log('command-line flags always win over the file.');
         process.exit(0);
         break;
       default:            console.warn(`unknown arg: ${flag}`); break;
@@ -54,8 +78,64 @@ function fail(msg) {
   process.exit(1);
 }
 
+/** Read backstage.conf from dir (the folder the bridge runs in). Plain
+ *  key=value lines, # comments. Unknown keys warn and skip; a malformed
+ *  value is ignored so one typo never bricks a launch. The EulerStream key
+ *  can live here, which makes the file personal: never share or commit it. */
+function readConf(dir) {
+  const file = join(dir, 'backstage.conf');
+  if (!existsSync(file)) return {};
+  const out = {};
+  try {
+    const text = readFileSync(file, 'utf8');
+    for (const line of text.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq < 1) {
+        console.warn(`[conf] skipping malformed line: "${trimmed.slice(0, 40)}"`);
+        continue;
+      }
+      const key = trimmed.slice(0, eq).trim().toLowerCase();
+      const val = trimmed.slice(eq + 1).trim();
+      switch (key) {
+        case 'handle': out.handle = val || undefined; break;
+        case 'key': out.key = val || undefined; break;
+        case 'mock': out.mock = /^(true|1|yes)$/i.test(val); break;
+        case 'no-open': out.noOpen = /^(true|1|yes)$/i.test(val); break;
+        case 'port': { const p = Number(val); if (Number.isInteger(p)) out.port = p; break; }
+        case 'mock-rate': { const r = Number(val); if (Number.isFinite(r) && r > 0) out.mockRate = r; break; }
+        default: console.warn(`[conf] unknown key "${key}" — skipped`); break;
+      }
+    }
+    out.loaded = file;
+  } catch (e) {
+    console.warn(`[conf] could not read ${file}: ${e && e.message ? e.message : e}`);
+  }
+  return out;
+}
+
 async function main() {
-  const args = parseArgs(process.argv.slice(2));
+  const cli = parseArgs(process.argv.slice(2));
+  const conf = readConf(process.cwd());
+
+  // Precedence: command-line flags > backstage.conf > built-in defaults.
+  const args = {
+    port: cli.port ?? conf.port ?? DEFAULT_PORT,
+    mockRate: cli.mockRate ?? conf.mockRate ?? DEFAULT_MOCK_RATE,
+    handle: cli.handle ?? conf.handle,
+    key: cli.key ?? conf.key,
+    obs: cli.obs,
+    obsPass: cli.obsPass,
+    mock: cli.mock ?? conf.mock ?? false,
+    noOpen: cli.noOpen ?? conf.noOpen ?? false,
+  };
+  if (conf.loaded) {
+    console.log(
+      `[conf] loaded ${conf.loaded} (handle: ${args.handle ? '@' + args.handle : 'unset'}, ` +
+      `mock: ${args.mock ? 'on' : 'off'}, key: ${args.key ? 'set' : 'unset'})`
+    );
+  }
 
   if (!Number.isInteger(args.port) || args.port < 1 || args.port > 65535) {
     fail(`invalid --port: ${args.port}`);
@@ -146,6 +226,12 @@ async function main() {
       }
       console.log(`[action] ${JSON.stringify(action)}`);
     },
+    onShutdown() {
+      console.log('\n[bridge] shutdown requested from the UI — stopping');
+      close();
+      log.close();
+      process.exit(0);
+    },
   });
 
   const url = `http://${LOOPBACK_HOST}:${args.port}`;
@@ -191,6 +277,13 @@ async function main() {
   } else {
     console.log(`BACKSTAGE bridge on ${url} — no event source: pass --handle <name> or --mock`);
     console.log(`logging to ${log.file}`);
+  }
+
+  // Reaching here means the server is serving in one of the three modes
+  // (mock / live-connected / no source). A failed live connect already
+  // exited above, so no browser opens for a dead boot.
+  if (!args.noOpen && process.env.NO_BROWSER !== '1') {
+    openBrowser(url);
   }
 
   process.on('SIGINT', () => {

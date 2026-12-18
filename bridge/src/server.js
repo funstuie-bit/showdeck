@@ -43,6 +43,17 @@ const FEATURED_TEXT_CAP = 300;
 /** POST bodies are ~400 bytes legit; anything past 64 KiB is a runaway. */
 const FEATURED_BODY_CAP = 64 * 1024;
 
+/** Loopback origin check for browser-initiated requests. Allowed: no Origin
+ *  header at all (curl, OBS's embedded browser, other local clients) and
+ *  pages served from this bridge itself (http://127.0.0.1:<any>). Anything
+ *  else — a random website trying to POST into your bridge from a tab — is
+ *  rejected with 403 / refused at the WS handshake. */
+export function originAllowed(req) {
+  const o = req && req.headers && req.headers.origin;
+  if (!o) return true;
+  return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(String(o));
+}
+
 /**
  * One featured comment in memory. Pure — no sockets, no HTTP — so node
  * tests drive it directly; start() makes one instance per server. set()
@@ -109,7 +120,7 @@ function readBody(req, capBytes) {
  *          many clients received it). `close()` drops all sockets and the
  *          HTTP listener.
  */
-export async function start({ uiDir, port, host = LOOPBACK_HOST, onClient, onAction } = {}) {
+export async function start({ uiDir, port, host = LOOPBACK_HOST, onClient, onAction, onShutdown } = {}) {
   assertLoopback(host);
   if (typeof uiDir !== 'string' || uiDir === '') throw new Error('start(): uiDir is required');
   const uiRoot = resolve(uiDir);
@@ -185,6 +196,11 @@ export async function start({ uiDir, port, host = LOOPBACK_HOST, onClient, onAct
       return;
     }
     if (req.method === 'POST') {
+      if (!originAllowed(req)) {
+        res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('forbidden origin');
+        return;
+      }
       let raw;
       try {
         raw = await readBody(req, FEATURED_BODY_CAP);
@@ -227,6 +243,28 @@ export async function start({ uiDir, port, host = LOOPBACK_HOST, onClient, onAct
     } catch {
       // serveStatic re-parses and answers 400 itself.
     }
+    // POST /shutdown: the UI's stop button. Two gates: a loopback origin
+    // (originAllowed) AND the X-Requested-With header — a custom header
+    // forces a CORS preflight on any foreign page, and this server never
+    // answers preflights, so a website in another tab cannot fire this.
+    // The 204 is sent before onShutdown() so the UI sees it land.
+    if (pathname === '/shutdown') {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('method not allowed');
+        return;
+      }
+      if (!originAllowed(req) ||
+          String(req.headers['x-requested-with'] || '').toLowerCase() !== 'backstage') {
+        res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('forbidden');
+        return;
+      }
+      res.writeHead(204);
+      res.end();
+      if (typeof onShutdown === 'function') onShutdown();
+      return;
+    }
     if (pathname === '/featured') await serveFeatured(req, res);
     else await serveStatic(req, res);
   }
@@ -241,8 +279,14 @@ export async function start({ uiDir, port, host = LOOPBACK_HOST, onClient, onAct
     });
   });
 
-  // /events WebSocket on the same HTTP server.
-  const wss = new WebSocketServer({ server: httpServer, path: '/events' });
+  // /events WebSocket on the same HTTP server. verifyClient runs the same
+  // loopback origin rule as the HTTP routes: a page on another site must
+  // not be able to open a socket into your stream events.
+  const wss = new WebSocketServer({
+    server: httpServer,
+    path: '/events',
+    verifyClient(info, cb) { cb(originAllowed(info.req), 403, 'forbidden origin'); },
+  });
   const clients = new Set();
 
   wss.on('connection', (ws) => {

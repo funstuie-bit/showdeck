@@ -19,11 +19,18 @@ try {
 
 if (-not $bridgeUp) {
     # Prefer the single-file exe; fall back to Bun if only the source shipped.
+    # Fresh unzip, no backstage.conf yet: boot the mock demo (same rule as the
+    # Mac BACKSTAGE.app launcher) so the first run shows a live-feeling app.
+    # Renaming backstage.conf.example to backstage.conf takes over after that.
+    $bridgeArgs = @('--port', "$port")
+    if (-not (Test-Path (Join-Path $appDir 'backstage.conf'))) {
+        $bridgeArgs = @('--mock') + $bridgeArgs
+    }
     $exe = Join-Path $appDir 'backstage-windows-x64.exe'
     if (Test-Path $exe) {
-        Start-Process -FilePath $exe -ArgumentList "--port", "$port" -WindowStyle Hidden
+        Start-Process -FilePath $exe -ArgumentList $bridgeArgs -WindowStyle Hidden
     } elseif (Get-Command bun -ErrorAction SilentlyContinue) {
-        Start-Process -FilePath 'bun' -ArgumentList "bridge/src/index.js --port $port" -WorkingDirectory $appDir -WindowStyle Hidden
+        Start-Process -FilePath 'bun' -ArgumentList ('bridge/src/index.js ' + ($bridgeArgs -join ' ')) -WorkingDirectory $appDir -WindowStyle Hidden
     } else {
         Write-Host 'No bridge executable and no Bun installed.'
         Write-Host 'Unzip the full package (backstage-windows-x64.exe should sit next to ui/), or install Bun from bun.sh.'
