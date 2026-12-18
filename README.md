@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/funstuie-bit/backstage/releases"><img src="https://img.shields.io/badge/Download-macOS%20%2F%20Windows-e63946?style=for-the-badge" alt="Download"></a>
+  <a href="https://github.com/funstuie-bit/showdeck/releases"><img src="https://img.shields.io/badge/Download-macOS%20%2F%20Windows-e63946?style=for-the-badge" alt="Download"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-232632?style=for-the-badge" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Network-127.0.0.1%20Only-198754?style=for-the-badge" alt="127.0.0.1 Only">
 </p>
@@ -23,8 +23,8 @@
 
 ## Install
 
-* **macOS (Apple Silicon & Intel):** Download the `.dmg` from [**GitHub Releases**](https://github.com/funstuie-bit/backstage/releases), drag **SHOWDECK.app** to **Applications**, and open it. *(Before Apple notarization, right-click → Open on first launch.)*
-* **Windows:** Download the `.zip` from [**GitHub Releases**](https://github.com/funstuie-bit/backstage/releases), extract, and double-click **Start SHOWDECK.bat**.
+* **macOS (Apple Silicon & Intel):** Download the `.dmg` from [**GitHub Releases**](https://github.com/funstuie-bit/showdeck/releases), drag **SHOWDECK.app** to **Applications**, and open it. *(Before Apple notarization, right-click → Open on first launch.)*
+* **Windows:** Download the `.zip` from [**GitHub Releases**](https://github.com/funstuie-bit/showdeck/releases), extract, and double-click **Start SHOWDECK.bat**.
 
 Once open, connect your TikTok `@handle`, optional [EulerStream](https://eulerstream.dev) API key, or **OBS WebSocket** right inside the **Live Panel** — or click **Rehearse in Mock Mode** to try everything offline. Quit anytime with the **Stop the SHOWDECK server** button on the Launchpad.
 

@@ -5,7 +5,7 @@
 AppName=SHOWDECK
 AppVersion=0.4.0
 AppPublisher=SHOWDECK
-AppPublisherURL=https://github.com/funstuie-bit/backstage
+AppPublisherURL=https://github.com/funstuie-bit/showdeck
 DefaultDirName={autopf}\SHOWDECK
 DefaultGroupName=SHOWDECK
 OutputDir=..\..\dist

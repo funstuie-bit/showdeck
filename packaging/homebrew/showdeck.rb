@@ -15,10 +15,10 @@ cask "showdeck" do
   sha256 arm:   "REPLACE_WITH_ARM64_DMG_SHA256",
          intel: "REPLACE_WITH_X64_DMG_SHA256"
 
-  url "https://github.com/funstuie-bit/backstage/releases/download/v#{version}/SHOWDECK-#{version}-macos-#{arch}.dmg"
+  url "https://github.com/funstuie-bit/showdeck/releases/download/v#{version}/SHOWDECK-#{version}-macos-#{arch}.dmg"
   name "SHOWDECK"
   desc "Local-first creator studio for live streamers (TikTok LIVE, OBS, overlays & clips)"
-  homepage "https://github.com/funstuie-bit/backstage"
+  homepage "https://github.com/funstuie-bit/showdeck"
 
   livecheck do
     url :url
