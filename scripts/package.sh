@@ -130,6 +130,8 @@ PLIST
   hdiutil create \
     -volname "SHOWDECK $VERSION" \
     -srcfolder "$DMG_SRC" \
+    -fs HFS+ \
+    -size 220m \
     -ov -format UDZO \
     "$DMG_OUT" >/dev/null
 
