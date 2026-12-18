@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "SHOWDECK Chat Relay",
+  "version": "0.6.0",
+  "description": "Pipe live chat from Instagram, Facebook, Rumble, YouTube, Twitch & Kick straight into your local SHOWDECK studio (127.0.0.1 only).",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "icons": {
+    "128": "icon-128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "128": "icon-128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.instagram.com/*",
+        "https://www.facebook.com/*",
+        "https://web.facebook.com/*",
+        "https://rumble.com/*",
+        "https://www.youtube.com/live_chat*",
+        "https://www.twitch.tv/*",
+        "https://kick.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ]
+}

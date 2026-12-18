@@ -97,8 +97,10 @@ const state = {
     platforms: {
       twitch: { state: 'disconnected', channel: '', error: null },
       kick: { state: 'disconnected', channel: '', error: null },
+      youtube: { state: 'disconnected', channel: '', error: null },
     },
   },
+  loyalty: { config: null, totalViewers: 0, topViewers: [], recentRedemptions: [] },
   sessions: [],
 };
 
@@ -479,6 +481,12 @@ export function initSession() {
       busEmit('session:updated', { kind: 'wheel' });
     }
   });
+  busOn('loyalty-updated', (loyalty) => {
+    if (loyalty) {
+      state.loyalty = loyalty;
+      busEmit('session:updated', { kind: 'loyalty' });
+    }
+  });
 
   if (location.protocol === 'http:' || location.protocol === 'https:') {
     refreshStatus();
@@ -504,6 +512,7 @@ export async function refreshStatus() {
     if (data.obs) state.obs = { ...state.obs, ...data.obs };
     if (Array.isArray(data.sessions)) state.sessions = data.sessions;
     if (Array.isArray(data.media)) state.media = data.media;
+    if (data.loyalty) state.loyalty = data.loyalty;
     if (data.state) applyBridgeState(data.state);
     if (Array.isArray(data.sounds)) await sounds.syncCustom(data.sounds);
     busEmit('session:updated', { kind: 'status' });
@@ -940,4 +949,75 @@ export function switchObsScene(sceneName) {
   if (!sceneName) return;
   sendAction({ do: 'obs', scene: sceneName });
   addActionLog('obs scene → ' + sceneName);
+}
+
+// -- Loyalty & Analytics APIs -----------------------------------------------
+
+export async function refreshLoyalty() {
+  try {
+    const res = await fetch('/api/loyalty');
+    if (!res.ok) return null;
+    const data = await res.json();
+    state.loyalty = data;
+    busEmit('session:updated', { kind: 'loyalty' });
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function updateLoyaltyConfig(patch) {
+  const res = await fetch('/api/loyalty/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'showdeck' },
+    body: JSON.stringify(patch || {}),
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const data = await res.json();
+  state.loyalty = data;
+  busEmit('session:updated', { kind: 'loyalty' });
+  return data;
+}
+
+export async function adjustViewerPoints(user, delta, platform = 'tiktok') {
+  const res = await fetch('/api/loyalty/adjust', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'showdeck' },
+    body: JSON.stringify({ user, delta, platform }),
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const data = await res.json();
+  if (data.loyalty) state.loyalty = data.loyalty;
+  busEmit('session:updated', { kind: 'loyalty' });
+  return data;
+}
+
+export async function redeemViewerReward(user, reward) {
+  const res = await fetch('/api/loyalty/redeem', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'showdeck' },
+    body: JSON.stringify({ user, reward }),
+  });
+  const data = await res.json().catch(() => ({ ok: false }));
+  if (data.loyalty) state.loyalty = data.loyalty;
+  busEmit('session:updated', { kind: 'loyalty' });
+  return data;
+}
+
+export async function resetLoyaltyPoints() {
+  const res = await fetch('/api/loyalty/reset', {
+    method: 'POST',
+    headers: { 'X-Requested-With': 'showdeck' },
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const data = await res.json();
+  state.loyalty = data;
+  busEmit('session:updated', { kind: 'loyalty' });
+  return data;
+}
+
+export async function fetchAnalytics() {
+  const res = await fetch('/api/analytics');
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
 }

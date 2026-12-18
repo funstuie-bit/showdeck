@@ -17,6 +17,7 @@ showdeck-safety-report.html
 
 # synced local bridge state and custom sound/media effects
 showdeck-state.json
+showdeck-loyalty.json
 sounds/
 media/
 bridge/package-lock.json

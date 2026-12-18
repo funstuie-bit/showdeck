@@ -29,11 +29,14 @@ const GAME_BOARD_DEFAULT = 10;
 const GAME_BOARD_MAX = 60;
 
 const PLATFORM_META = {
-  tiktok:  { tag: 'TT', bg: '#fe2c55', fg: '#ffffff' },
-  twitch:  { tag: 'TW', bg: '#9146ff', fg: '#ffffff' },
-  kick:    { tag: 'KK', bg: '#53fc18', fg: '#0a0f0a' },
-  youtube: { tag: 'YT', bg: '#ff0000', fg: '#ffffff' },
-  custom:  { tag: 'EX', bg: '#38bdf8', fg: '#091118' },
+  tiktok:    { tag: 'TT', bg: '#fe2c55', fg: '#ffffff' },
+  twitch:    { tag: 'TW', bg: '#9146ff', fg: '#ffffff' },
+  kick:      { tag: 'KK', bg: '#53fc18', fg: '#0a0f0a' },
+  youtube:   { tag: 'YT', bg: '#ff0000', fg: '#ffffff' },
+  instagram: { tag: 'IG', bg: '#e1306c', fg: '#ffffff' },
+  facebook:  { tag: 'FB', bg: '#1877f2', fg: '#ffffff' },
+  rumble:    { tag: 'RB', bg: '#85c742', fg: '#0a1205' },
+  custom:    { tag: 'EX', bg: '#38bdf8', fg: '#091118' },
 };
 
 const DEFAULT_WHEEL_SLICES = [

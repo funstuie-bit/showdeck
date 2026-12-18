@@ -263,6 +263,9 @@ function ensureStyles() {
 .plat-twitch  { background: #9146ff; color: #fff; }
 .plat-kick    { background: #53fc18; color: #0a0f0a; }
 .plat-youtube { background: #ff0000; color: #fff; }
+.plat-instagram { background: #e1306c; color: #fff; }
+.plat-facebook  { background: #1877f2; color: #fff; }
+.plat-rumble    { background: #85c742; color: #0a1205; }
 .plat-custom  { background: #38bdf8; color: #08121a; }
 .ev-blocked   { opacity: 0.42; text-decoration: line-through; }
 .live-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
@@ -489,6 +492,19 @@ registerTool('live', {
     kkBadge.className = 'live-badge';
     kkBadge.textContent = 'KK: off';
 
+    const ytIn = document.createElement('input');
+    ytIn.className = 'live-input';
+    ytIn.placeholder = 'YouTube @handle or Live URL';
+    ytIn.value = (s.meta.platforms && s.meta.platforms.youtube && s.meta.platforms.youtube.channel) || '';
+    ytIn.style.width = '195px';
+    const ytBtn = document.createElement('button');
+    ytBtn.type = 'button';
+    ytBtn.className = 'live-btn';
+    ytBtn.textContent = 'Join YouTube';
+    const ytBadge = document.createElement('span');
+    ytBadge.className = 'live-badge';
+    ytBadge.textContent = 'YT: off';
+
     twBtn.addEventListener('click', async () => {
       const st = s.meta.platforms && s.meta.platforms.twitch;
       const disconnect = st && st.state !== 'disconnected' && (!twIn.value.trim() || twIn.value.trim().toLowerCase() === st.channel);
@@ -517,8 +533,32 @@ registerTool('live', {
       else connErr.style.display = 'none';
     });
 
+    ytBtn.addEventListener('click', async () => {
+      const st = s.meta.platforms && s.meta.platforms.youtube;
+      const disconnect = st && st.state !== 'disconnected' && (!ytIn.value.trim() || ytIn.value.trim() === st.channel);
+      ytBtn.disabled = true;
+      const res = await connectPlatform({
+        platform: 'youtube',
+        channel: ytIn.value,
+        action: disconnect ? 'disconnect' : 'connect',
+        saveConf: saveConfCb.checked,
+      });
+      ytBtn.disabled = false;
+      if (!res.ok && res.error) { connErr.textContent = res.error; connErr.style.display = ''; }
+      else connErr.style.display = 'none';
+    });
+
     multiRow.append(twIn, twBtn, twBadge, kkIn, kkBtn, kkBadge);
     connCard.appendChild(multiRow);
+
+    const ytRow = document.createElement('div');
+    ytRow.className = 'live-row';
+    ytRow.style.marginTop = '8px';
+    const extNote = document.createElement('span');
+    extNote.className = 'live-muted';
+    extNote.textContent = 'Instagram / Facebook / Rumble: load extension/ in Chrome or Brave.';
+    ytRow.append(ytIn, ytBtn, ytBadge, extNote);
+    connCard.appendChild(ytRow);
 
     const connErr = document.createElement('div');
     connErr.className = 'live-err';
@@ -775,6 +815,7 @@ registerTool('live', {
     for (const [id, lbl] of [
       ['poll', '📊 Live Polls'],
       ['giveaway', '🎟 Giveaway / Raffle'],
+      ['loyalty', '🏆 Loyalty & Rewards'],
       ['media', '🎬 GIF / Video Alerts'],
       ['modtts', '🛡 Moderation & TTS'],
     ]) {
@@ -878,6 +919,20 @@ registerTool('live', {
     gwStatus.className = 'live-muted';
     gwStatus.style.marginTop = '10px';
     engPanels.giveaway.append(gwRow, gwStatus);
+
+    // 2b. Loyalty Quick Pane
+    const loySummary = document.createElement('div');
+    loySummary.className = 'live-muted';
+    loySummary.style.marginBottom = '8px';
+    const loyList = document.createElement('div');
+    loyList.className = 'live-row';
+    loyList.style.marginBottom = '8px';
+    const loyLink = document.createElement('a');
+    loyLink.href = '#/analytics';
+    loyLink.className = 'live-btn primary';
+    loyLink.style.textDecoration = 'none';
+    loyLink.textContent = 'Manage Ranks, Rewards & Analytics →';
+    engPanels.loyalty.append(loySummary, loyList, loyLink);
 
     // 3. Media Library Pane (GIF / PNG / WebP / WebM / MP4 alerts)
     const mediaGrid = document.createElement('div');
@@ -1030,7 +1085,7 @@ registerTool('live', {
     ttsRow.append(ttsOnLbl, voiceSel, document.createTextNode('rate'), rateIn, document.createTextNode('pitch'), pitchIn, customTtsIn, testTtsBtn);
     engPanels.modtts.append(modRow1, blockedChips, ttsRow);
 
-    engCard.append(engTitle, engTabs, engPanels.poll, engPanels.giveaway, engPanels.media, engPanels.modtts);
+    engCard.append(engTitle, engTabs, engPanels.poll, engPanels.giveaway, engPanels.loyalty, engPanels.media, engPanels.modtts);
     root.appendChild(engCard);
 
     // -- Rules Engine Card -------------------------------------------------
@@ -1665,7 +1720,10 @@ registerTool('live', {
         const line = document.createElement('div');
         line.className = feedClass(ev.type) + (ev._blocked ? ' ev-blocked' : '');
         const plat = String(ev.platform || '').toLowerCase();
-        const platTag = { tiktok: 'TT', twitch: 'TW', kick: 'KK', youtube: 'YT', custom: 'EX' }[plat] || '';
+        const platTag = {
+          tiktok: 'TT', twitch: 'TW', kick: 'KK', youtube: 'YT',
+          instagram: 'IG', facebook: 'FB', rumble: 'RB', custom: 'EX',
+        }[plat] || '';
         const makePlatSpan = () => {
           if (!platTag) return null;
           const b = document.createElement('span');
@@ -1748,12 +1806,31 @@ registerTool('live', {
       const p = (s.meta && s.meta.platforms) || {};
       const tw = p.twitch || { state: 'disconnected', channel: '' };
       const kk = p.kick || { state: 'disconnected', channel: '' };
+      const yt = p.youtube || { state: 'disconnected', channel: '' };
       twBadge.textContent = tw.state === 'connected' ? `TW: #${tw.channel}` : `TW: ${tw.state}`;
       twBadge.className = 'live-badge' + (tw.state === 'connected' ? ' ok' : '');
       twBtn.textContent = tw.state === 'connected' ? 'Leave Twitch' : 'Join Twitch';
       kkBadge.textContent = kk.state === 'connected' ? `KK: ${kk.channel}` : `KK: ${kk.state}`;
       kkBadge.className = 'live-badge' + (kk.state === 'connected' ? ' ok' : '');
       kkBtn.textContent = kk.state === 'connected' ? 'Leave Kick' : 'Join Kick';
+      ytBadge.textContent = yt.state === 'connected' ? `YT: ${yt.channel}` : `YT: ${yt.state}`;
+      ytBadge.className = 'live-badge' + (yt.state === 'connected' ? ' ok' : '');
+      ytBtn.textContent = yt.state === 'connected' ? 'Leave YouTube' : 'Join YouTube';
+
+      // Loyalty summary
+      const loy = s.loyalty || { totalViewers: 0, topViewers: [], recentRedemptions: [] };
+      const rewardsTxt = loy.config && loy.config.rewards
+        ? loy.config.rewards.map((r) => `!redeem ${r.id} (${r.cost})`).join(' · ')
+        : '!redeem hydrate (100) · !redeem spin (500)';
+      loySummary.textContent = `${loy.totalViewers || 0} tracked viewers · Chat commands: !points · ${rewardsTxt}`;
+      loyList.replaceChildren();
+      for (const v of (loy.topViewers || []).slice(0, 6)) {
+        const chip = document.createElement('span');
+        chip.className = 'live-chip';
+        chip.style.borderColor = v.rankColor || 'var(--border)';
+        chip.textContent = `${v.user} · ${v.points.toLocaleString()} pts (${v.rank})`;
+        loyList.appendChild(chip);
+      }
 
       // Poll live view
       pollLiveView.replaceChildren();

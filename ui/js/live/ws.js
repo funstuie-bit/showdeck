@@ -123,6 +123,10 @@ function connect() {
       emit('bridge-wheel-spin', event.spin);
       return;
     }
+    if (event.type === 'loyalty-updated' && event.loyalty) {
+      emit('loyalty-updated', event.loyalty);
+      return;
+    }
 
     if (event.type === 'system' && typeof event.text === 'string') {
       source = event.text;

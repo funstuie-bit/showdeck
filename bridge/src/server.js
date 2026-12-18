@@ -7,6 +7,7 @@ import { readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { WebSocketServer } from 'ws';
 import { makeStateStore } from './state.js';
+import { summarizeSessions } from '../../ui/js/core/analytics-core.js';
 
 /** The only host this server will ever listen on. */
 export const LOOPBACK_HOST = '127.0.0.1';
@@ -69,6 +70,17 @@ export function originAllowed(req) {
 function hasShowdeckHeader(req) {
   const v = String((req && req.headers && req.headers['x-requested-with']) || '').toLowerCase();
   return v === 'showdeck' || v === 'backstage';
+}
+
+/** Allow loopback origins OR official browser extension with X-Requested-With: showdeck-ext. */
+export function ingestOriginAllowed(req) {
+  if (originAllowed(req)) return true;
+  const o = String((req && req.headers && req.headers.origin) || '');
+  const xrw = String((req && req.headers && req.headers['x-requested-with']) || '').toLowerCase();
+  if (/^(chrome|moz|safari-web)-extension:\/\/[a-z0-9-]+$/i.test(o) && xrw === 'showdeck-ext') {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -178,6 +190,7 @@ export async function start({
   port,
   host = LOOPBACK_HOST,
   stateStore,
+  loyaltyStore,
   sessionsDir,
   soundsDir,
   mediaDir,
@@ -189,6 +202,7 @@ export async function start({
   onObs,
   onPlatforms,
   onIngest,
+  onRedeemAction,
 } = {}) {
   assertLoopback(host);
   if (typeof uiDir !== 'string' || uiDir === '') throw new Error('start(): uiDir is required');
@@ -517,8 +531,23 @@ export async function start({
   }
 
   async function serveApiIngest(req, res) {
+    const reqOrigin = req.headers && req.headers.origin;
+    if (req.method === 'OPTIONS') {
+      const extOrigin = typeof reqOrigin === 'string' && /^(chrome|moz|safari-web)-extension:\/\/[a-z0-9-]+$/i.test(reqOrigin);
+      if (originAllowed(req) || extOrigin) {
+        res.writeHead(204, {
+          ...(reqOrigin ? { 'access-control-allow-origin': reqOrigin } : {}),
+          'access-control-allow-methods': 'POST, OPTIONS',
+          'access-control-allow-headers': 'content-type, x-requested-with',
+          'access-control-max-age': '600',
+        });
+        res.end();
+        return;
+      }
+      return sendText(res, 403, 'forbidden origin');
+    }
     if (req.method !== 'POST') return sendText(res, 405, 'method not allowed');
-    if (!originAllowed(req)) return sendText(res, 403, 'forbidden origin');
+    if (!ingestOriginAllowed(req)) return sendText(res, 403, 'forbidden origin');
     let raw;
     try {
       raw = await readBody(req, FEATURED_BODY_CAP);
@@ -550,7 +579,74 @@ export async function start({
           broadcast(fallback);
           return fallback;
         })();
-    return sendJson(res, 200, { ok: true, event: ev });
+    const payload = JSON.stringify({ ok: true, event: ev });
+    res.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'content-length': Buffer.byteLength(payload),
+      'cache-control': 'no-store',
+      ...(reqOrigin ? { 'access-control-allow-origin': reqOrigin } : {}),
+    });
+    res.end(payload);
+  }
+
+  async function serveApiAnalytics(req, res) {
+    if (req.method !== 'GET') return sendText(res, 405, 'method not allowed');
+    const sessList = await listSessions();
+    const files = [];
+    if (sessRoot && existsSync(sessRoot)) {
+      for (const meta of sessList.slice(0, 60)) {
+        try {
+          const text = await readFile(join(sessRoot, meta.name), 'utf8');
+          files.push({ name: meta.name, text });
+        } catch { /* skip unreadable */ }
+      }
+    }
+    return sendJson(res, 200, summarizeSessions(files));
+  }
+
+  async function serveApiLoyalty(req, res, sub) {
+    if (!loyaltyStore) return sendJson(res, 200, { enabled: false, topViewers: [], recentRedemptions: [] });
+    if (req.method === 'GET' && !sub) {
+      return sendJson(res, 200, loyaltyStore.snapshot(100));
+    }
+    if (req.method !== 'POST') return sendText(res, 405, 'method not allowed');
+    if (!originAllowed(req) || !hasShowdeckHeader(req)) return sendText(res, 403, 'forbidden');
+
+    let raw;
+    try { raw = await readBody(req, FEATURED_BODY_CAP); } catch { return sendText(res, 413, 'payload too large'); }
+    let body = {};
+    if (raw.trim()) {
+      try { body = JSON.parse(raw); } catch { return sendText(res, 400, 'bad request'); }
+    }
+
+    if (sub === 'config') {
+      loyaltyStore.setConfig(body);
+      const snap = loyaltyStore.snapshot(100);
+      broadcast({ type: 'loyalty-updated', loyalty: snap, ts: Date.now() });
+      return sendJson(res, 200, snap);
+    }
+    if (sub === 'adjust') {
+      const viewer = loyaltyStore.adjustPoints(body.user, body.delta, body.platform || 'tiktok');
+      const snap = loyaltyStore.snapshot(100);
+      broadcast({ type: 'loyalty-updated', loyalty: snap, ts: Date.now() });
+      return sendJson(res, 200, { ok: Boolean(viewer), viewer, loyalty: snap });
+    }
+    if (sub === 'redeem') {
+      const out = loyaltyStore.redeem(body.user, body.reward);
+      const snap = loyaltyStore.snapshot(100);
+      if (out.ok) {
+        broadcast({ type: 'loyalty-updated', loyalty: snap, ts: Date.now() });
+        if (typeof onRedeemAction === 'function') onRedeemAction(out.redemption);
+      }
+      return sendJson(res, out.ok ? 200 : 400, { ...out, loyalty: snap });
+    }
+    if (sub === 'reset') {
+      loyaltyStore.resetViewers();
+      const snap = loyaltyStore.snapshot(100);
+      broadcast({ type: 'loyalty-updated', loyalty: snap, ts: Date.now() });
+      return sendJson(res, 200, snap);
+    }
+    return sendText(res, 404, 'not found');
   }
 
   async function serveControlJson(req, res, handler) {
@@ -599,12 +695,18 @@ export async function start({
       const sounds = await listSounds();
       const media = await listMedia();
       const sessions = await listSessions();
-      return sendJson(res, 200, { ...info, sounds, media, sessions, state: store.get() });
+      const loyalty = loyaltyStore ? loyaltyStore.snapshot(50) : null;
+      return sendJson(res, 200, { ...info, sounds, media, sessions, loyalty, state: store.get() });
     }
     if (pathname === '/api/connect') return serveControlJson(req, res, onConnect);
     if (pathname === '/api/obs') return serveControlJson(req, res, onObs);
     if (pathname === '/api/platforms') return serveControlJson(req, res, onPlatforms);
     if (pathname === '/api/ingest') return serveApiIngest(req, res);
+    if (pathname === '/api/analytics') return serveApiAnalytics(req, res);
+    if (pathname === '/api/loyalty') return serveApiLoyalty(req, res, '');
+    if (pathname && pathname.startsWith('/api/loyalty/')) {
+      return serveApiLoyalty(req, res, pathname.slice('/api/loyalty/'.length));
+    }
     if (pathname === '/api/sounds') return serveApiSounds(req, res, '');
     if (pathname && pathname.startsWith('/api/sounds/')) {
       return serveApiSounds(req, res, pathname.slice('/api/sounds/'.length));

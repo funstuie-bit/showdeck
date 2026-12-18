@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Local-first creator studio for live streamers.</strong><br>
-  Multi-platform chat (TikTok LIVE, Twitch &amp; Kick), OBS scene/source/filter automation, Spin Wheel, Subathon Timer, Live Polls, Giveaways, GIF/video alerts, overlays &amp; clip tools — running 100% on your machine. No account, no cloud, no telemetry.
+  Multi-platform chat (TikTok LIVE, YouTube Live, Twitch, Kick &amp; Chrome/Brave relay for Instagram/Facebook/Rumble), Viewer Loyalty &amp; Ranks, Stream Analytics, OBS automation, Spin Wheel, Subathon Timer, Live Polls, Giveaways, GIF/video alerts, overlays &amp; clip tools — running 100% on your machine. No account, no cloud, no telemetry.
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@
 * **macOS (Apple Silicon & Intel):** Download the `.dmg` from [**GitHub Releases**](https://github.com/funstuie-bit/showdeck/releases), drag **SHOWDECK.app** to **Applications**, and open it. *(Before Apple notarisation, right-click → Open on first launch.)*
 * **Windows:** Download the `.zip` from [**GitHub Releases**](https://github.com/funstuie-bit/showdeck/releases), extract, and double-click **Start SHOWDECK.bat**.
 
-Once open, connect your **TikTok** `@handle` (with optional [EulerStream](https://eulerstream.dev) API key), join your **Twitch** or **Kick** chat with zero API keys, and link **OBS WebSocket** right inside the **Live Panel** — or click **Rehearse in Mock Mode** to try everything offline. Quit anytime with the **Stop the SHOWDECK server** button on the Launchpad.
+Once open, connect your **TikTok** `@handle` (with optional [EulerStream](https://eulerstream.dev) API key), join **YouTube Live**, **Twitch**, or **Kick** chat with zero API keys, and link **OBS WebSocket** right inside the **Live Panel** — or click **Rehearse in Mock Mode** to try everything offline. Want **Instagram Live, Facebook Live, or Rumble** chat too? Load the bundled [extension/](extension/README.md) folder in Chrome or Brave in 3 clicks. Quit anytime with the **Stop the SHOWDECK server** button on the Launchpad.
 
 <details>
 <summary><strong>Developers: Run from source, CLI flags, local ingest API, Homebrew &amp; packaging</strong></summary>
@@ -39,7 +39,7 @@ Once open, connect your **TikTok** `@handle` (with optional [EulerStream](https:
 ```
 Or pass flags directly (CLI flags override `showdeck.conf`):
 ```sh
-node bridge/src/index.js --handle yourhandle --twitch yourtwitch --kick yourkick --key <eulerstream-key> --obs 127.0.0.1:4455
+node bridge/src/index.js --handle yourhandle --youtube @yourhandle --twitch yourtwitch --kick yourkick --key <eulerstream-key> --obs 127.0.0.1:4455
 ```
 
 **Push external chat/events locally (YouTube, custom bots, browser extensions):**
@@ -49,13 +49,13 @@ curl -X POST http://127.0.0.1:7777/api/ingest \
   -d '{"platform":"youtube","type":"comment","user":"sam","text":"hello from youtube!"}'
 ```
 
-**Run tests (156 unit & integration tests):**
+**Run tests (164 unit & integration tests):**
 ```sh
 node --test bridge/tests/
 ```
 
 **Build installers / Homebrew / Apple notarisation:**
-* Local macOS `.dmg`: `sh scripts/package.sh 0.5.0`
+* Local macOS `.dmg`: `sh scripts/package.sh 0.6.0`
 * Automated cross-platform releases: push a `v*` tag (`.github/workflows/release.yml`)
 * Homebrew Cask & Apple Developer signing guide: [docs/INSTALL-AND-SIGNING.md](docs/INSTALL-AND-SIGNING.md)
 
@@ -78,8 +78,8 @@ node --test bridge/tests/
   </tr>
   <tr>
     <td width="50%">
-      <img src="docs/screenshots/home-launchpad.png" alt="Home Launchpad"><br>
-      <sub><strong>Home Launchpad</strong> — pre-stream checklist, recent session logs &amp; quick rehearsal</sub>
+      <img src="docs/screenshots/analytics-loyalty.png" alt="Stream Analytics & Viewer Loyalty Dashboard"><br>
+      <sub><strong>Stream Analytics &amp; Viewer Loyalty</strong> — multi-session charts, platform mix, best hours, persistent viewer ranks &amp; <code>!redeem</code> rewards</sub>
     </td>
     <td width="50%">
       <img src="docs/screenshots/overlay-editor.png" alt="Overlay Editor"><br>
@@ -107,8 +107,9 @@ node --test bridge/tests/
 | **Launchpad** | Pre-stream checklist (Brand, Source, OBS, Rules), one-click Mock Mode, and recent session logs. |
 | **Brand Kit** | Channel name, tagline, logo, accent/text colours & 6 social handles — dynamically themes the studio and syncs live to OBS. |
 | **Overlay / Scene / Thumbnail** | Shared visual editor with 20 overlay presets, scene templates, live chroma/wall keying, 7 bundled creator fonts, corner resize handles, snap guides, text outline/shadow/pill FX, and 16:9 / 9:16 PNG export. |
-| **Live Panel** | Unified multi-platform feed (**TikTok LIVE** + anonymous **Twitch** IRC + **Kick** Pusher + local `/api/ingest`), multi-goals (Diamonds, Followers, Likes), **Live Polls** (`!vote`), **Giveaway / Raffle Picker** (`!enter` with gifter luck boost), **GIF/WebM/MP4 Media Alert Library**, **Moderation** (one-click block user, word filter, link blocker, featured auto-hide), **TTS voice & local URL controls**, continuous rules engine (sound, TTS, media alerts, OBS scenes, timed **OBS source toggles & filters**, Spin Wheel trigger), StreamDeck soundboard (keys `1–9`) + panic mute, and a visual **OBS Widget Builder** with 3 chat box themes (`cards`, `minimal`, `neon`). |
+| **Live Panel** | Unified multi-platform feed (**TikTok LIVE** + native **YouTube Live** + anonymous **Twitch** IRC + **Kick** Pusher + Chrome/Brave relay for **Instagram/Facebook/Rumble** + `/api/ingest`), multi-goals (Diamonds, Followers, Likes), **Live Polls** (`!vote`), **Giveaway / Raffle Picker** (`!enter` with gifter luck boost), **GIF/WebM/MP4 Media Alert Library**, **Moderation** (one-click block user, word filter, link blocker, featured auto-hide), **TTS voice & local URL controls**, continuous rules engine (sound, TTS, media alerts, OBS scenes, timed **OBS source toggles & filters**, Spin Wheel trigger), StreamDeck soundboard (keys `1–9`) + panic mute, and a visual **OBS Widget Builder** with 3 chat box themes (`cards`, `minimal`, `neon`). |
 | **Games & Timers** | Transparent 1920×1080 or 1080×1920 (`?layout=vertical`) OBS browser sources for **Spin Wheel** (`?game=wheel`), **Subathon Timer** (`?game=timer` — auto-adds time on follows/subs/diamonds), **Like Race** (`?game=likerace`), and 60fps **2D-physics Gift Drop** (`?game=giftdrop`). |
+| **Analytics & Loyalty** | Lifetime multi-session stream charts (diamonds, chat trend, platform mix, best hours to stream, clickable session links to Clips) plus persistent local **Viewer Points, Ranks & `!redeem` Rewards** (auto-triggers OBS alerts or Spin Wheel). |
 | **Clips, Post & Calendar** | Visual hype-spike waveform + `ffmpeg` cut scripts, multi-platform character/ad-safety post checker, and drag-and-drop weekly calendar with `.ics` export. |
 | **Safety** | Plain-text Mac/Linux/Windows port-audit scripts to verify SHOWDECK stays strictly loopback-only. |
 

@@ -17,13 +17,16 @@ import { LOOPBACK_HOST, start } from './server.js';
 import { makeLog } from './log.js';
 import { startMock } from './mock.js';
 import { makeStateStore } from './state.js';
+import { makeLoyaltyStore } from './loyalty.js';
 import { makeObsManager } from './obs.js';
 import { connectTwitch } from './twitch.js';
 import { connectKick } from './kick.js';
+import { connectYoutube } from './youtube.js';
+import { pickWheelSlice } from '../../ui/js/core/engage-core.js';
 
 const DEFAULT_PORT = 7777;
 const DEFAULT_MOCK_RATE = 0.5; // events per second
-export const APP_VERSION = '0.5.0';
+export const APP_VERSION = '0.6.0';
 
 /** Standard writable per-user data directory when running as a packaged app. */
 export function defaultPackagedDataDir(platform = process.platform, env = process.env, home = homedir()) {
@@ -54,6 +57,7 @@ function parseArgs(argv) {
       case '--key':       args.key = argv[++i]; break;
       case '--twitch':    args.twitch = argv[++i]; break;
       case '--kick':      args.kick = argv[++i]; break;
+      case '--youtube':   args.youtube = argv[++i]; break;
       case '--port':      args.port = Number(argv[++i]); break;
       case '--obs':       args.obs = argv[++i]; break;
       case '--obs-pass':  args.obsPass = argv[++i]; break;
@@ -101,6 +105,7 @@ function readConf(dir) {
         case 'key': out.key = val || undefined; break;
         case 'twitch': out.twitch = val || undefined; break;
         case 'kick': out.kick = val || undefined; break;
+        case 'youtube': out.youtube = val || undefined; break;
         case 'obs': out.obs = val || undefined; break;
         case 'obs-pass': out.obsPass = val || undefined; break;
         case 'mock': out.mock = /^(true|1|yes)$/i.test(val); break;
@@ -125,6 +130,7 @@ function writeConf(dir, settings) {
     settings.key ? `key=${settings.key}` : '# key=',
     settings.twitch ? `twitch=${settings.twitch}` : '# twitch=',
     settings.kick ? `kick=${settings.kick}` : '# kick=',
+    settings.youtube ? `youtube=${settings.youtube}` : '# youtube=',
     `mock=${settings.mock ? 'true' : 'false'}`,
     `mock-rate=${settings.mockRate}`,
     `port=${settings.port}`,
@@ -168,6 +174,7 @@ async function main() {
     key: cli.key ?? conf.key,
     twitch: cli.twitch ?? conf.twitch,
     kick: cli.kick ?? conf.kick,
+    youtube: cli.youtube ?? conf.youtube,
     obs: cli.obs ?? conf.obs,
     obsPass: cli.obsPass ?? conf.obsPass,
     mock: cli.mock ?? conf.mock ?? false,
@@ -188,6 +195,7 @@ async function main() {
   const soundsDir = join(dataDir, 'sounds');
   const mediaDir = join(dataDir, 'media');
   const stateStore = makeStateStore({ filePath: join(dataDir, 'showdeck-state.json') });
+  const loyaltyStore = makeLoyaltyStore({ filePath: join(dataDir, 'showdeck-loyalty.json') });
 
   // Active source tracking (can be switched dynamically from the UI!)
   let currentMode = 'idle'; // 'idle' | 'mock' | 'tiktok'
@@ -199,13 +207,15 @@ async function main() {
   let stopActiveSource = null;
   let log = makeLog(dataDir, args.handle);
 
-  // Simultaneous multi-platform chat connectors (Twitch + Kick alongside TikTok)
+  // Simultaneous multi-platform chat connectors (Twitch + Kick + YouTube alongside TikTok)
   const platformsState = {
     twitch: { state: 'disconnected', channel: args.twitch || '', error: null },
     kick: { state: 'disconnected', channel: args.kick || '', error: null },
+    youtube: { state: 'disconnected', channel: args.youtube || '', error: null },
   };
   let twitchConn = null;
   let kickConn = null;
+  let youtubeConn = null;
 
   let broadcastRef = () => 0;
 
@@ -231,8 +241,13 @@ async function main() {
       try { kickConn.disconnect(); } catch { /* ignore */ }
       kickConn = null;
     }
+    if (youtubeConn) {
+      try { youtubeConn.disconnect(); } catch { /* ignore */ }
+      youtubeConn = null;
+    }
     platformsState.twitch.state = 'disconnected';
     platformsState.kick.state = 'disconnected';
+    platformsState.youtube.state = 'disconnected';
   }
 
   function statusSnapshot() {
@@ -249,6 +264,7 @@ async function main() {
       platforms: {
         twitch: { ...platformsState.twitch },
         kick: { ...platformsState.kick },
+        youtube: { ...platformsState.youtube },
       },
     };
   }
@@ -261,6 +277,7 @@ async function main() {
         key: currentKey,
         twitch: platformsState.twitch.channel,
         kick: platformsState.kick.channel,
+        youtube: platformsState.youtube.channel,
         mock: currentMode === 'mock',
         mockRate: currentMockRate,
         port: args.port,
@@ -272,15 +289,67 @@ async function main() {
     }
   }
 
+  function runRedemptionEffect(redemption) {
+    if (!redemption) return;
+    if (redemption.action === 'wheel') {
+      const slices = stateStore.get().wheel.slices;
+      const picked = pickWheelSlice(slices);
+      if (picked) {
+        const spin = {
+          id: String(Date.now()) + '-' + Math.floor(Math.random() * 10000),
+          index: picked.index,
+          label: picked.slice.label,
+          by: redemption.user,
+          ts: Date.now(),
+        };
+        const next = stateStore.patch({ wheel: { lastSpin: spin } });
+        broadcastRef({ type: 'state', state: next, ts: Date.now() });
+        broadcastRef({ type: 'wheel-spin', spin, ts: Date.now() });
+      }
+    }
+    if (redemption.action === 'alert' || redemption.action === 'wheel') {
+      broadcastRef({
+        type: 'alert',
+        text: redemption.alertText || `${redemption.user} redeemed ${redemption.rewardName}!`,
+        seconds: 5,
+        user: redemption.user,
+        gift: redemption.rewardName,
+        diamonds: redemption.cost,
+        confetti: true,
+        ts: Date.now(),
+      });
+    }
+  }
+
   function emitLiveEvent(ev) {
     broadcastRef(ev);
     log.append(ev);
+    if (ev && ev.type !== 'system') {
+      const lres = loyaltyStore.onEvent(ev);
+      if (lres.earned > 0 || lres.redemption || lres.rankUp) {
+        broadcastRef({ type: 'loyalty-updated', loyalty: loyaltyStore.snapshot(50), ts: Date.now() });
+      }
+      if (lres.redemption) {
+        runRedemptionEffect(lres.redemption);
+      }
+      if (lres.rankUp) {
+        broadcastRef({
+          type: 'alert',
+          text: `${lres.rankUp.user} reached ${lres.rankUp.rank} rank!`,
+          seconds: 4,
+          user: lres.rankUp.user,
+          gift: 'RANK UP',
+          confetti: true,
+          ts: Date.now(),
+        });
+      }
+    }
   }
 
   async function configurePlatform({ platform, channel, action, saveConf } = {}) {
     const p = String(platform || '').toLowerCase();
-    if (p !== 'twitch' && p !== 'kick') {
-      return { ok: false, error: 'Unsupported platform (use twitch or kick)', status: statusSnapshot() };
+    if (p !== 'twitch' && p !== 'kick' && p !== 'youtube') {
+      return { ok: false, error: 'Unsupported platform (use twitch, kick, or youtube)', status: statusSnapshot() };
     }
     if (action === 'disconnect' || !String(channel || '').trim()) {
       if (p === 'twitch' && twitchConn) {
@@ -291,13 +360,18 @@ async function main() {
         try { kickConn.disconnect(); } catch { /* ignore */ }
         kickConn = null;
       }
+      if (p === 'youtube' && youtubeConn) {
+        try { youtubeConn.disconnect(); } catch { /* ignore */ }
+        youtubeConn = null;
+      }
       platformsState[p] = { state: 'disconnected', channel: '', error: null };
       if (saveConf) saveCurrentConf();
       broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
       return { ok: true, status: statusSnapshot() };
     }
 
-    const clean = String(channel).trim().toLowerCase().replace(/^[@#]/, '');
+    const rawChannel = String(channel).trim();
+    const clean = p === 'youtube' ? rawChannel : rawChannel.toLowerCase().replace(/^[@#]/, '');
     platformsState[p] = { state: 'connecting', channel: clean, error: null };
     broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
 
@@ -320,6 +394,31 @@ async function main() {
       } catch (err) {
         const msg = err && err.message ? err.message : String(err);
         platformsState.twitch = { state: 'error', channel: clean, error: msg };
+        broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
+        return { ok: false, error: msg, status: statusSnapshot() };
+      }
+    }
+
+    if (p === 'youtube') {
+      if (youtubeConn) {
+        try { youtubeConn.disconnect(); } catch { /* ignore */ }
+        youtubeConn = null;
+      }
+      try {
+        youtubeConn = await connectYoutube(clean, {
+          emit: emitLiveEvent,
+          status(st) {
+            platformsState.youtube.state = st;
+            broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
+          },
+        });
+        platformsState.youtube.channel = youtubeConn.channel;
+        console.log(`[youtube] connected to live chat: ${youtubeConn.channel}`);
+        if (saveConf) saveCurrentConf();
+        return { ok: true, status: statusSnapshot() };
+      } catch (err) {
+        const msg = err && err.message ? err.message : String(err);
+        platformsState.youtube = { state: 'error', channel: clean, error: msg };
         broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
         return { ok: false, error: msg, status: statusSnapshot() };
       }
@@ -370,7 +469,17 @@ async function main() {
       sourceLabel = 'mock';
       log.close();
       log = makeLog(dataDir, 'mock');
-      stopActiveSource = startMock(broadcastRef, log, currentMockRate);
+      const mockSink = (ev) => {
+        broadcastRef(ev);
+        if (ev && ev.type !== 'system') {
+          const lres = loyaltyStore.onEvent(ev);
+          if (lres.earned > 0 || lres.redemption || lres.rankUp) {
+            broadcastRef({ type: 'loyalty-updated', loyalty: loyaltyStore.snapshot(50), ts: Date.now() });
+          }
+          if (lres.redemption) runRedemptionEffect(lres.redemption);
+        }
+      };
+      stopActiveSource = startMock(mockSink, log, currentMockRate);
       broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
       console.log(`[source] mock mode started (${currentMockRate} events/sec) -> ${log.file}`);
     } else if (mode === 'tiktok') {
@@ -383,10 +492,7 @@ async function main() {
       currentMode = 'tiktok';
       log.close();
       log = makeLog(dataDir, currentHandle);
-      const emit = (event) => {
-        broadcastRef(event);
-        log.append(event);
-      };
+      const emit = (event) => emitLiveEvent(event);
       console.log(`[source] connecting to @${currentHandle} (TikTok LIVE via EulerStream)...`);
       try {
         const { connect } = await import('./tiktok.js');
@@ -423,9 +529,11 @@ async function main() {
     port: args.port,
     host: LOOPBACK_HOST,
     stateStore,
+    loyaltyStore,
     sessionsDir,
     soundsDir,
     mediaDir,
+    onRedeemAction: runRedemptionEffect,
     onClient(ws) {
       console.log('[ui] events client connected');
       ws.send(JSON.stringify({ type: 'system', text: sourceLabel, ts: Date.now() }));
@@ -547,8 +655,7 @@ async function main() {
       }
       if (action.do === 'event' && action.event && typeof action.event === 'object') {
         const ev = { ...action.event, ts: Date.now() };
-        broadcast(ev);
-        log.append(ev);
+        emitLiveEvent(ev);
         return;
       }
       console.log(`[action] ${JSON.stringify(action)}`);
@@ -557,6 +664,7 @@ async function main() {
       console.log('\n[bridge] shutdown requested from the UI — stopping');
       stopSource();
       stopAllPlatforms();
+      loyaltyStore.flush();
       obsManager.disconnect();
       close();
       log.close();
@@ -592,12 +700,15 @@ async function main() {
     console.log('[source] idle — pick Mock Mode or enter a TikTok handle right in the app');
   }
 
-  // Start Twitch / Kick multi-platform chat listeners if configured
+  // Start Twitch / Kick / YouTube multi-platform chat listeners if configured
   if (args.twitch) {
     configurePlatform({ platform: 'twitch', channel: args.twitch }).catch(() => {});
   }
   if (args.kick) {
     configurePlatform({ platform: 'kick', channel: args.kick }).catch(() => {});
+  }
+  if (args.youtube) {
+    configurePlatform({ platform: 'youtube', channel: args.youtube }).catch(() => {});
   }
 
   if (!args.noOpen && process.env.NO_BROWSER !== '1') {
@@ -607,6 +718,7 @@ async function main() {
   const shutdown = () => {
     stopSource();
     stopAllPlatforms();
+    loyaltyStore.flush();
     obsManager.disconnect();
     close();
     log.close();
