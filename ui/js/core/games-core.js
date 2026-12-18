@@ -1,4 +1,4 @@
-// BACKSTAGE — mini-game scoring engines (Phase D, task D1).
+// SHOWDECK — mini-game scoring engines (Phase D, task D1).
 //
 // Two pure games on top of the bridge event schema:
 // - makeLikeRace: likes race a shared goal bar; milestone fractions fire

@@ -1,4 +1,4 @@
-// BACKSTAGE — live/bridge WebSocket client (shared by every live tool).
+// SHOWDECK — live/bridge WebSocket client (shared by every live tool).
 //
 // One module-level socket to the bridge. Stream events re-emit on the bus as
 // topic 'event'; sync/control frames emit dedicated topics ('bridge-state',

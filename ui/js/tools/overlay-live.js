@@ -1,4 +1,4 @@
-// BACKSTAGE — OBS overlay route (#/overlay-live).
+// SHOWDECK — OBS overlay route (#/overlay-live).
 //
 // Transparent browser source for OBS Studio (1920x1080 horizontal OR 1080x1920
 // vertical for TikTok LIVE via ?layout=vertical).
@@ -19,9 +19,9 @@ import { makeSounds } from '../live/sounds.js';
 import { parseOverlayOptions } from '../core/widget-url.js';
 import { makeLikeRace, makeGiftDrop } from '../core/games-core.js';
 
-const GOAL_KEY = 'backstage.goal';
+const GOAL_KEY = 'showdeck.goal';
 const GOAL_DEFAULT = 5000;
-const GAMES_KEY = 'backstage.games';
+const GAMES_KEY = 'showdeck.games';
 const GAME_GOAL_DEFAULT = 1000;
 const GAME_BOARD_DEFAULT = 10;
 const GAME_BOARD_MAX = 60;

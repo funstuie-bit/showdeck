@@ -1,4 +1,4 @@
-// BACKSTAGE — shared bridge state store (syncs app UI <-> OBS browser sources).
+// SHOWDECK — shared bridge state store (syncs app UI <-> OBS browser sources).
 //
 // OBS's embedded browser has an isolated localStorage profile and cannot read
 // the creator's Chrome/Safari settings. Storing brand, goal, games, and

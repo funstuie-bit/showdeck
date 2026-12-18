@@ -5,17 +5,17 @@ dist/
 *.log
 .DS_Store
 
-# user settings: backstage.conf can hold an EulerStream API key.
-# the shipped template is backstage.conf.example (committed, all comments).
-backstage.conf
+# user settings: showdeck.conf can hold an EulerStream API key.
+# the shipped template is showdeck.conf.example (committed, all comments).
+showdeck.conf
 
 # safety check report artifact
-backstage-safety-report.html
+showdeck-safety-report.html
 
 # bun build cache junk
 .*.bun-build
 
 # synced local bridge state and custom sound effects
-backstage-state.json
+showdeck-state.json
 sounds/
 bridge/package-lock.json

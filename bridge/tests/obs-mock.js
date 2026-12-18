@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// BACKSTAGE — offline obs-websocket v5 mock (Phase 3 end-to-end target).
+// SHOWDECK — offline obs-websocket v5 mock (Phase 3 end-to-end target).
 //
 // A ~60-line Bun WebSocket server that speaks just enough of the v5
 // protocol for bridge/src/obs.js to be exercised with no OBS installed:

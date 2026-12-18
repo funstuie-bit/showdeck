@@ -1,12 +1,12 @@
-# BACKSTAGE safety check (Windows).
+# SHOWDECK safety check (Windows).
 # Plain text on purpose: read this file in Notepad before you run it. It only
 # READS listening sockets and writes one HTML report. It changes nothing,
 # opens nothing, phones nobody.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File .\safety-check.windows.ps1
-# Report: .\backstage-safety-report.html (written next to this script)
+# Report: .\showdeck-safety-report.html (written next to this script)
 
-$RiskPorts = 3389, 5900, 4455, 7777   # RDP, VNC, OBS WebSocket, BACKSTAGE bridge
+$RiskPorts = 3389, 5900, 4455, 7777   # RDP, VNC, OBS WebSocket, SHOWDECK bridge
 
 function Escape-Html([string]$s) {
     $s -replace '&', '&amp;' -replace '<', '&lt;' -replace '>', '&gt;'
@@ -60,14 +60,14 @@ $style = @'
 $html = @"
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<title>BACKSTAGE safety report</title>
+<title>SHOWDECK safety report</title>
 <style>$style</style></head><body>
-<h1>BACKSTAGE safety report <span>$(Get-Date)</span></h1>
+<h1>SHOWDECK safety report <span>$(Get-Date)</span></h1>
 <p>$headline</p>
 <ul>
-  <li><span class="FINE">FINE</span> - loopback only. Other machines cannot reach it. This is how the BACKSTAGE bridge binds.</li>
+  <li><span class="FINE">FINE</span> - loopback only. Other machines cannot reach it. This is how the SHOWDECK bridge binds.</li>
   <li><span class="CHECK">CHECK</span> - listening on a real interface. Fine if you meant it (file sharing, games), worth knowing otherwise.</li>
-  <li><span class="RISK">RISK</span> - a remote-control or tool port that should not face your LAN: RDP (3389), VNC (5900), OBS WebSocket (4455), the BACKSTAGE bridge (7777).</li>
+  <li><span class="RISK">RISK</span> - a remote-control or tool port that should not face your LAN: RDP (3389), VNC (5900), OBS WebSocket (4455), the SHOWDECK bridge (7777).</li>
 </ul>
 <table><tr><th>CLASS</th><th>BOUND TO</th><th>PORT</th><th>PROCESS</th></tr>
 $($rows.ToString())
@@ -76,6 +76,6 @@ $($rows.ToString())
 </body></html>
 "@
 
-$out = Join-Path $PSScriptRoot 'backstage-safety-report.html'
+$out = Join-Path $PSScriptRoot 'showdeck-safety-report.html'
 $html | Out-File -FilePath $out -Encoding utf8
 Write-Host "report written: $out - open it in any browser"

@@ -1,4 +1,4 @@
-// BACKSTAGE — Clips tool: the clip planner (Phase 5).
+// SHOWDECK — Clips tool: the clip planner (Phase 5).
 //
 // Mark clips on a local recording by hand, auto-mark them from a bridge
 // session log, generate the plain-text ffmpeg cut scripts (.bat / .sh) and
@@ -918,7 +918,7 @@ function buildClips(panel) {
         setCap('capture produced an empty file - the tab likely lost foreground. The ffmpeg cut script is the reliable path.', 'err');
         return;
       }
-      const name = 'backstage-crop-' + String(span.label || 'clip').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.' + ext;
+      const name = 'showdeck-crop-' + String(span.label || 'clip').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.' + ext;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

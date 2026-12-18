@@ -1,4 +1,4 @@
-// BACKSTAGE — WebAudio sound bank (Phase 3; queued playback in Phase B).
+// SHOWDECK — WebAudio sound bank (Phase 3; queued playback in Phase B).
 //
 // makeSounds() immediately synthesizes three fallbacks with
 // OfflineAudioContext (no files, no network): chime, airhorn, pop — so
@@ -288,7 +288,7 @@ export function makeSounds() {
     const res = await fetch('/api/sounds', {
       method: 'POST',
       headers: {
-        'X-Requested-With': 'backstage',
+        'X-Requested-With': 'showdeck',
         'X-Sound-Name': file.name,
         'Content-Type': 'application/octet-stream',
       },
@@ -306,7 +306,7 @@ export function makeSounds() {
   async function remove(filename) {
     const res = await fetch('/api/sounds/' + encodeURIComponent(filename), {
       method: 'DELETE',
-      headers: { 'X-Requested-With': 'backstage' },
+      headers: { 'X-Requested-With': 'showdeck' },
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();

@@ -1,11 +1,11 @@
-// BACKSTAGE — Post Checker tool (route #/post).
+// SHOWDECK — Post Checker tool (route #/post).
 //
 // Paste one title + one caption; the panel shows every platform's character
 // limit, highlights flagged advertiser-unfriendly words, renders the brand
 // handles line and lists the hashtags, each with a copy button. Counting,
 // matching and line-building live in ../core/post-core.js (pure,
 // node-tested). This file only renders, persists flag-word overrides under
-// localStorage key backstage.post.flags, and copies to the clipboard.
+// localStorage key showdeck.post.flags, and copies to the clipboard.
 // Scoped styles arrive via a <style> element from this module — app.css is
 // never touched.
 
@@ -20,7 +20,7 @@ import {
   parseHashtags,
 } from '../core/post-core.js';
 
-const FLAGS_KEY = 'backstage.post.flags';
+const FLAGS_KEY = 'showdeck.post.flags';
 
 // -- styles ----------------------------------------------------------------
 

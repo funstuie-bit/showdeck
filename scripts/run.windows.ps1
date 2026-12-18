@@ -1,4 +1,4 @@
-# BACKSTAGE launcher (Windows).
+# SHOWDECK launcher (Windows).
 # Plain text on purpose: read it in Notepad before you run it.
 # Starts the local bridge (only if it is not already up), then opens the app
 # in its own window using the Edge every Windows already ships with.
@@ -19,21 +19,21 @@ try {
 
 if (-not $bridgeUp) {
     # Prefer the single-file exe; fall back to Bun if only the source shipped.
-    # Fresh unzip, no backstage.conf yet: boot the mock demo (same rule as the
-    # Mac BACKSTAGE.app launcher) so the first run shows a live-feeling app.
-    # Renaming backstage.conf.example to backstage.conf takes over after that.
+    # Fresh unzip, no showdeck.conf yet: boot the mock demo (same rule as the
+    # Mac SHOWDECK.app launcher) so the first run shows a live-feeling app.
+    # Renaming showdeck.conf.example to showdeck.conf takes over after that.
     $bridgeArgs = @('--port', "$port")
-    if (-not (Test-Path (Join-Path $appDir 'backstage.conf'))) {
+    if (-not (Test-Path (Join-Path $appDir 'showdeck.conf'))) {
         $bridgeArgs = @('--mock') + $bridgeArgs
     }
-    $exe = Join-Path $appDir 'backstage-windows-x64.exe'
+    $exe = Join-Path $appDir 'showdeck-windows-x64.exe'
     if (Test-Path $exe) {
         Start-Process -FilePath $exe -ArgumentList $bridgeArgs -WindowStyle Hidden
     } elseif (Get-Command bun -ErrorAction SilentlyContinue) {
         Start-Process -FilePath 'bun' -ArgumentList ('bridge/src/index.js ' + ($bridgeArgs -join ' ')) -WorkingDirectory $appDir -WindowStyle Hidden
     } else {
         Write-Host 'No bridge executable and no Bun installed.'
-        Write-Host 'Unzip the full package (backstage-windows-x64.exe should sit next to ui/), or install Bun from bun.sh.'
+        Write-Host 'Unzip the full package (showdeck-windows-x64.exe should sit next to ui/), or install Bun from bun.sh.'
         exit 1
     }
     # give the bridge a moment to bind

@@ -1,4 +1,4 @@
-// BACKSTAGE — offset.test.js (Phase 5, task 5.3).
+// SHOWDECK — offset.test.js (Phase 5, task 5.3).
 //
 // Proves the alignment math that maps session-log wall-clock events onto a
 // recording's timeline, plus the auto-mark scorer that turns an aligned log

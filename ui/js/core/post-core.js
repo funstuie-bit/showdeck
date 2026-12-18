@@ -1,7 +1,7 @@
-// BACKSTAGE — post checker core: platform limits, flagged-word matching,
+// SHOWDECK — post checker core: platform limits, flagged-word matching,
 // the brand handles line and hashtag parsing.
 // Pure module: no DOM, no storage, node-testable. The post tool renders it;
-// flag-word overrides persist in the UI layer under backstage.post.flags.
+// flag-word overrides persist in the UI layer under showdeck.post.flags.
 
 // Per-platform character limits for one title + one caption. Values are the
 // conservative current caps; each entry carries its source with a
@@ -62,7 +62,7 @@ export const PLATFORM_LIMITS = [
 
 // Advertiser-unfriendly words checked by default. The pure functions take
 // the word list as an argument; the post tool persists user overrides under
-// localStorage key backstage.post.flags.
+// localStorage key showdeck.post.flags.
 export const DEFAULT_FLAG_WORDS = [
   'kill', 'shot', 'dead', 'gun', 'fight', 'drug', 'scam', 'fraud',
 ];

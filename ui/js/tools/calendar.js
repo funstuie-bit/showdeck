@@ -1,12 +1,12 @@
-// BACKSTAGE — Calendar tool (route #/calendar).
+// SHOWDECK — Calendar tool (route #/calendar).
 //
-// Week view over localStorage entries (key backstage.calendar): seven
+// Week view over localStorage entries (key showdeck.calendar): seven
 // Monday-to-Sunday columns for the current week (prev/next buttons move a
 // week), entries as blocks positioned by time (top from minutes since
 // midnight, height from durMin). Click an empty slot to open the new-entry
 // form, click an entry to edit or delete it, drag a block vertically to move
 // its start time with a 15-minute snap. Exports the visible week — or just
-// the ticked entries — as backstage-calendar.ics (Blob download,
+// the ticked entries — as showdeck-calendar.ics (Blob download,
 // text/calendar) via ../core/ics.js, which is pure and node-tested. The
 // exported text also lands in an on-page preview so it can be checked
 // without opening a calendar app. Scoped styles arrive via a <style>
@@ -15,7 +15,7 @@
 import { registerTool, emitStatus } from '../main.js';
 import { buildIcs } from '../core/ics.js';
 
-const CAL_KEY = 'backstage.calendar';
+const CAL_KEY = 'showdeck.calendar';
 const PX_PER_HOUR = 48;
 const PX_PER_MIN = PX_PER_HOUR / 60;
 const DAY_PX = 24 * PX_PER_HOUR;
@@ -279,7 +279,7 @@ function mount(root) {
       'p',
       'cal-lede',
       'Plan the week: click a slot to add, click an entry to edit, drag one ' +
-        'up or down to move its time. Exports land as backstage-calendar.ics.'
+        'up or down to move its time. Exports land as showdeck-calendar.ics.'
     )
   );
 
@@ -652,16 +652,16 @@ function mount(root) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'backstage-calendar.ics';
+    a.download = 'showdeck-calendar.ics';
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     previewLabel.textContent =
-      'export preview - ' + label + ' (' + events.length + ' events, backstage-calendar.ics)';
+      'export preview - ' + label + ' (' + events.length + ' events, showdeck-calendar.ics)';
     previewEl.hidden = false;
     previewEl.textContent = text;
-    emitStatus('exported ' + events.length + ' events to backstage-calendar.ics', 'ok');
+    emitStatus('exported ' + events.length + ' events to showdeck-calendar.ics', 'ok');
   }
 }
 

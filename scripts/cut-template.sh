@@ -1,10 +1,10 @@
 #!/bin/sh
 # ============================================================
-#  BACKSTAGE cut script -- TEMPLATE
+#  SHOWDECK cut script -- TEMPLATE
 #  Plain text. Read every line before you run this file.
 #
 #  What it is: a hand-editable ffmpeg script that cuts clips out
-#  of one recording, no re-encode. The Clips tool in BACKSTAGE
+#  of one recording, no re-encode. The Clips tool in SHOWDECK
 #  can generate a filled-in copy for you (CUT SCRIPT -> GENERATE);
 #  this template is for doing it by hand.
 #

@@ -1,4 +1,4 @@
-// BACKSTAGE bridge — static UI + /events WebSocket + local sync & control APIs.
+// SHOWDECK bridge — static UI + /events WebSocket + local sync & control APIs.
 // Loopback only: this module hard-refuses to bind anything but 127.0.0.1.
 
 import { createServer } from 'node:http';
@@ -55,8 +55,8 @@ export function originAllowed(req) {
   return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(String(o));
 }
 
-function hasBackstageHeader(req) {
-  return String((req && req.headers && req.headers['x-requested-with']) || '').toLowerCase() === 'backstage';
+function hasShowdeckHeader(req) {
+  return String((req && req.headers && req.headers['x-requested-with']) || '').toLowerCase() === 'showdeck';
 }
 
 /**
@@ -333,7 +333,7 @@ export async function start({
       return sendJson(res, 200, { sounds: await listSounds() });
     }
     if (req.method === 'POST' && !rest) {
-      if (!originAllowed(req) || !hasBackstageHeader(req)) return sendText(res, 403, 'forbidden');
+      if (!originAllowed(req) || !hasShowdeckHeader(req)) return sendText(res, 403, 'forbidden');
       const rawName = req.headers['x-sound-name'] || '';
       const safe = sanitizeSoundFilename(rawName);
       if (!safe) return sendText(res, 400, 'invalid sound filename (allowed: .mp3, .wav, .ogg, .m4a, .webm)');
@@ -356,7 +356,7 @@ export async function start({
       });
     }
     if (req.method === 'DELETE' && rest) {
-      if (!originAllowed(req) || !hasBackstageHeader(req)) return sendText(res, 403, 'forbidden');
+      if (!originAllowed(req) || !hasShowdeckHeader(req)) return sendText(res, 403, 'forbidden');
       const safe = sanitizeSoundFilename(rest);
       if (!safe) return sendText(res, 404, 'not found');
       const filePath = resolve(join(soundRoot, safe.filename));
@@ -397,7 +397,7 @@ export async function start({
 
   async function serveControlJson(req, res, handler) {
     if (req.method !== 'POST') return sendText(res, 405, 'method not allowed');
-    if (!originAllowed(req) || !hasBackstageHeader(req)) return sendText(res, 403, 'forbidden');
+    if (!originAllowed(req) || !hasShowdeckHeader(req)) return sendText(res, 403, 'forbidden');
     if (typeof handler !== 'function') return sendText(res, 501, 'not configured');
     let raw;
     try {
@@ -427,7 +427,7 @@ export async function start({
 
     if (pathname === '/shutdown') {
       if (req.method !== 'POST') return sendText(res, 405, 'method not allowed');
-      if (!originAllowed(req) || !hasBackstageHeader(req)) return sendText(res, 403, 'forbidden');
+      if (!originAllowed(req) || !hasShowdeckHeader(req)) return sendText(res, 403, 'forbidden');
       res.writeHead(204);
       res.end();
       if (typeof onShutdown === 'function') onShutdown();

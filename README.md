@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/icon-512.png" alt="BACKSTAGE" width="96">
+  <img src="assets/icon-512.png" alt="SHOWDECK" width="96">
 </p>
 
-<h1 align="center">BACKSTAGE</h1>
+<h1 align="center">SHOWDECK</h1>
 
 <p align="center">
   <strong>Local-first creator studio for live streamers.</strong><br>
@@ -17,16 +17,16 @@
 
 <br>
 
-![BACKSTAGE Live Panel](docs/screenshots/live-panel.png)
+![SHOWDECK Live Panel](docs/screenshots/live-panel.png)
 
 ---
 
 ## Install
 
-* **macOS (Apple Silicon & Intel):** Download the `.dmg` from [**GitHub Releases**](https://github.com/funstuie-bit/backstage/releases), drag **BACKSTAGE.app** to **Applications**, and open it. *(Before Apple notarization, right-click → Open on first launch.)*
-* **Windows:** Download the `.zip` from [**GitHub Releases**](https://github.com/funstuie-bit/backstage/releases), extract, and double-click **Start BACKSTAGE.bat**.
+* **macOS (Apple Silicon & Intel):** Download the `.dmg` from [**GitHub Releases**](https://github.com/funstuie-bit/backstage/releases), drag **SHOWDECK.app** to **Applications**, and open it. *(Before Apple notarization, right-click → Open on first launch.)*
+* **Windows:** Download the `.zip` from [**GitHub Releases**](https://github.com/funstuie-bit/backstage/releases), extract, and double-click **Start SHOWDECK.bat**.
 
-Once open, connect your TikTok `@handle`, optional [EulerStream](https://eulerstream.dev) API key, or **OBS WebSocket** right inside the **Live Panel** — or click **Rehearse in Mock Mode** to try everything offline. Quit anytime with the **Stop the BACKSTAGE server** button on the Launchpad.
+Once open, connect your TikTok `@handle`, optional [EulerStream](https://eulerstream.dev) API key, or **OBS WebSocket** right inside the **Live Panel** — or click **Rehearse in Mock Mode** to try everything offline. Quit anytime with the **Stop the SHOWDECK server** button on the Launchpad.
 
 <details>
 <summary><strong>Developers: Run from source, CLI flags, Homebrew &amp; packaging</strong></summary>
@@ -37,7 +37,7 @@ Once open, connect your TikTok `@handle`, optional [EulerStream](https://eulerst
 ```sh
 ./scripts/start.sh --mock
 ```
-Or pass flags directly (CLI flags override `backstage.conf`):
+Or pass flags directly (CLI flags override `showdeck.conf`):
 ```sh
 node bridge/src/index.js --handle yourhandle --key <eulerstream-key> --obs 127.0.0.1:4455
 ```
@@ -103,7 +103,7 @@ node --test bridge/tests/
 | **Live Panel** | Persistent session counters & continuous gift/comment rules (sound, TTS, OBS scene switch, goal bump, on-stream alerts + confetti), OBS Scene Deck, StreamDeck-style custom soundboard (keys `1–9`) + panic mute, featured comments, and a visual OBS Widget Builder. |
 | **OBS Overlay & Games** | Transparent 1920×1080 or 1080×1920 (`?layout=vertical`) browser source synced live over WebSocket, plus Like Race & 60fps 2D-physics Gift Drop mini-games. |
 | **Clips, Post & Calendar** | Visual hype-spike waveform + `ffmpeg` cut scripts, multi-platform character/ad-safety post checker, and drag-and-drop weekly calendar with `.ics` export. |
-| **Safety** | Plain-text Mac/Linux/Windows port-audit scripts to verify BACKSTAGE stays strictly loopback-only. |
+| **Safety** | Plain-text Mac/Linux/Windows port-audit scripts to verify SHOWDECK stays strictly loopback-only. |
 
 ---
 

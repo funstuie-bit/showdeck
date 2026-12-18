@@ -1,7 +1,7 @@
-// BACKSTAGE — iCalendar (.ics) core: build and re-parse BACKSTAGE calendars.
+// SHOWDECK — iCalendar (.ics) core: build and re-parse SHOWDECK calendars.
 // Pure module: no DOM, no storage, node-testable.
 //
-// The RFC 5545 subset BACKSTAGE emits and understands: a VCALENDAR wrapper
+// The RFC 5545 subset SHOWDECK emits and understands: a VCALENDAR wrapper
 // (VERSION 2.0, PRODID) around one VEVENT per entry with UID, DTSTAMP (UTC
 // basic), SUMMARY, DTSTART (local floating YYYYMMDDTHHMMSS), DTEND (start
 // plus durMin), DESCRIPTION and, for weekly entries, RRULE:FREQ=WEEKLY.
@@ -167,12 +167,12 @@ export function buildIcs(events, opts) {
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//BACKSTAGE//Calendar//EN',
+    'PRODID:-//SHOWDECK//Calendar//EN',
   ];
   for (const raw of Array.from(events ?? [])) {
     const ev = normEvent(raw);
     lines.push('BEGIN:VEVENT');
-    lines.push('UID:' + ev.id + '@backstage');
+    lines.push('UID:' + ev.id + '@showdeck');
     lines.push('DTSTAMP:' + stamp);
     lines.push('SUMMARY:' + escapeText(ev.title));
     lines.push('DTSTART:' + localStamp(ev.dateYYYYMMDD, ev.timeHHMM));
@@ -218,7 +218,7 @@ function parseEvent(cur) {
   const ms = stampToMs(cur.DTEND) - stampToMs(start);
   if (ms > 0 && ms % 60000 === 0) durMin = ms / 60000;
   return {
-    id: String(cur.UID ?? '').replace(/@backstage$/, ''),
+    id: String(cur.UID ?? '').replace(/@showdeck$/, ''),
     title: unescapeText(cur.SUMMARY ?? ''),
     dateYYYYMMDD: start.slice(0, 8),
     timeHHMM: start.slice(8, 12),

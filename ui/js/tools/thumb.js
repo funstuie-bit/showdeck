@@ -1,4 +1,4 @@
-// BACKSTAGE — Thumbnail maker (route #/thumb).
+// SHOWDECK — Thumbnail maker (route #/thumb).
 // Powered by core/editor-shell.js with chroma-key & corner-flood subject
 // cutout, eyedropper color picker, SPLIT preset with bold outlined text FX,
 // resize handles, snap guides, and 1280x720 PNG export.
@@ -185,7 +185,7 @@ registerTool('thumb', {
     expBtn.type = 'button';
     expBtn.className = 'ed-btn active';
     expBtn.textContent = 'Export PNG 1280×720';
-    expBtn.addEventListener('click', () => ed.exportAt(1280, 720, 'backstage-thumbnail.png'));
+    expBtn.addEventListener('click', () => ed.exportAt(1280, 720, 'showdeck-thumbnail.png'));
     exportRow.append(expLbl, expBtn);
     ed.centerBottomSlot.appendChild(exportRow);
 

@@ -1,4 +1,4 @@
-// BACKSTAGE — UI kernel: tool registry, hash router & Home Launchpad dashboard.
+// SHOWDECK — UI kernel: tool registry, hash router & Home Launchpad dashboard.
 // Plain ES modules, no build step, no network.
 
 import { on as busOn } from './core/bus.js';
@@ -232,7 +232,7 @@ registerTool('home', {
     const heroText = document.createElement('div');
     const h = document.createElement('h1');
     h.className = 'panel-title';
-    h.textContent = 'BACKSTAGE Launchpad';
+    h.textContent = 'SHOWDECK Launchpad';
     const lede = document.createElement('p');
     lede.className = 'lede';
     lede.textContent =
@@ -314,7 +314,7 @@ registerTool('home', {
     const stopBtn = document.createElement('button');
     stopBtn.type = 'button';
     stopBtn.className = 'hm-btn danger';
-    stopBtn.textContent = 'Stop the BACKSTAGE server';
+    stopBtn.textContent = 'Stop the SHOWDECK server';
     stopBtn.addEventListener('click', async () => {
       stopBtn.disabled = true;
       stopBtn.textContent = 'stopping...';
@@ -322,7 +322,7 @@ registerTool('home', {
       try {
         const r = await fetch('/shutdown', {
           method: 'POST',
-          headers: { 'X-Requested-With': 'backstage' },
+          headers: { 'X-Requested-With': 'showdeck' },
         });
         ok = r.ok;
       } catch {

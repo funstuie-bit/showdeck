@@ -25,9 +25,9 @@ test('buildIcs emits the exact VCALENDAR text with RFC 5545 escapes', () => {
   const expected =
     'BEGIN:VCALENDAR\r\n' +
     'VERSION:2.0\r\n' +
-    'PRODID:-//BACKSTAGE//Calendar//EN\r\n' +
+    'PRODID:-//SHOWDECK//Calendar//EN\r\n' +
     'BEGIN:VEVENT\r\n' +
-    'UID:ev1@backstage\r\n' +
+    'UID:ev1@showdeck\r\n' +
     'DTSTAMP:20261216T123045Z\r\n' +
     'SUMMARY:Stream night\r\n' +
     'DTSTART:20261217T200000\r\n' +

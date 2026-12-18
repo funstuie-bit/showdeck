@@ -1,14 +1,14 @@
 #!/bin/sh
-# BACKSTAGE safety check (macOS + Linux).
+# SHOWDECK safety check (macOS + Linux).
 # Plain text on purpose: read this file before you run it. It only READS
 # listening sockets and writes one HTML report. It changes nothing, opens
 # nothing, phones nobody.
 #
 # Usage:  sh scripts/safety-check.unix.sh
-# Report: ./backstage-safety-report.html (written where you run it from)
+# Report: ./showdeck-safety-report.html (written where you run it from)
 
-REPORT="backstage-safety-report.html"
-TMP=$(mktemp /tmp/backstage-safety.XXXXXX)
+REPORT="showdeck-safety-report.html"
+TMP=$(mktemp /tmp/showdeck-safety.XXXXXX)
 
 # Remote-control or tool ports that should never face the LAN.
 RISK_PORTS="3389 5900 4455 7777"
@@ -81,7 +81,7 @@ fi
 cat > "$REPORT" <<HTML
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<title>BACKSTAGE safety report</title>
+<title>SHOWDECK safety report</title>
 <style>
   body { font: 14px/1.5 system-ui, sans-serif; background: #111213; color: #e8e8e8; margin: 40px auto; max-width: 760px; }
   h1 { font-size: 20px; } h1 span { color: #e63946; }
@@ -92,12 +92,12 @@ cat > "$REPORT" <<HTML
   p.note { color: #999; font-size: 12.5px; }
   ul { color: #ccc; font-size: 13px; }
 </style></head><body>
-<h1>BACKSTAGE safety report <span>$(date)</span></h1>
+<h1>SHOWDECK safety report <span>$(date)</span></h1>
 <p>$headline</p>
 <ul>
-  <li><span class="FINE">FINE</span> — loopback only. Other machines cannot reach it. This is how the BACKSTAGE bridge binds.</li>
+  <li><span class="FINE">FINE</span> — loopback only. Other machines cannot reach it. This is how the SHOWDECK bridge binds.</li>
   <li><span class="CHECK">CHECK</span> — listening on a real interface. Fine if you meant it (file sharing, games), worth knowing otherwise.</li>
-  <li><span class="RISK">RISK</span> — a remote-control or tool port that should not face your LAN: RDP (3389), VNC (5900), OBS WebSocket (4455), the BACKSTAGE bridge (7777).</li>
+  <li><span class="RISK">RISK</span> — a remote-control or tool port that should not face your LAN: RDP (3389), VNC (5900), OBS WebSocket (4455), the SHOWDECK bridge (7777).</li>
 </ul>
 <table><tr><th>CLASS</th><th>BOUND TO</th><th>PORT</th><th>PROCESS</th></tr>$rows
 </table>

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// BACKSTAGE — obs-websocket v5 end-to-end driver (Phase 3 verification).
+// SHOWDECK — obs-websocket v5 end-to-end driver (Phase 3 verification).
 //
 // Talks to the Bun mock (obs-mock.js, port 4499) through the REAL client
 // (bridge/src/obs.js): full handshake with the fixed salt/challenge, one

@@ -1,4 +1,4 @@
-BACKSTAGE 0.2.0
+SHOWDECK 0.2.0
 ================
 
 A creator toolkit for live streamers. It runs entirely on your machine.
@@ -10,32 +10,32 @@ scripts/run.windows.ps1 run the same bridge from source if you install
 Bun (bun.sh).
 
 WHAT IS HERE
-  BACKSTAGE.app   double-click this (Mac); the app opens in your browser
-  backstage.conf.example   rename to backstage.conf to save your settings
+  SHOWDECK.app   double-click this (Mac); the app opens in your browser
+  showdeck.conf.example   rename to showdeck.conf to save your settings
   ui/            the app (open it through the bridge, below)
   scripts/       launchers, the safety check, the packaging script
   sessions/      your stream logs appear here, one file per stream
   bridge/        the local server source (Bun/JavaScript, readable)
 
 START IT
-  Mac:     double-click BACKSTAGE.app
+  Mac:     double-click SHOWDECK.app
            (first time only: macOS asks about an app from the internet.
-           Right-click BACKSTAGE.app, choose Open, then Open again.)
-  Windows: run scripts/install.windows.ps1 once, then use the BACKSTAGE
+           Right-click SHOWDECK.app, choose Open, then Open again.)
+  Windows: run scripts/install.windows.ps1 once, then use the SHOWDECK
            shortcut it makes (a plain-text script you can read first)
   Either way your browser opens http://127.0.0.1:7777 by itself. No
   terminal, no typing.
 
-  To stop it: click "Stop the BACKSTAGE server" on the app's home page.
+  To stop it: click "Stop the SHOWDECK server" on the app's home page.
 
 GO LIVE
-  Rename backstage.conf.example to backstage.conf, remove the # before
+  Rename showdeck.conf.example to showdeck.conf, remove the # before
   handle= and put your TikTok username there. Start again; that is it.
   You must be LIVE on TikTok at that moment.
   TikTok blocks some home IPs from room lookups; a free eulerstream.dev
   key pasted into the conf's key= line makes connects reliable. That is
   the only money involved, and it is optional.
-  Never share backstage.conf once it has your key in it.
+  Never share showdeck.conf once it has your key in it.
 
 HONEST LIMITS
   The TikTok LIVE connection is an unofficial community protocol, not a

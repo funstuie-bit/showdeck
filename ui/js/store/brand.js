@@ -1,8 +1,8 @@
-// BACKSTAGE — brand store.
+// SHOWDECK — brand store.
 // Persists to localStorage AND syncs with the local bridge (/state) so OBS
 // browser sources always see your real brand colors, name, tagline & logo.
 
-const KEY = 'backstage.brand';
+const KEY = 'showdeck.brand';
 
 const DEFAULTS = {
   name: '',
@@ -106,7 +106,7 @@ export function exportFile() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'backstage-brand.json';
+  a.download = 'showdeck-brand.json';
   document.body.appendChild(a);
   a.click();
   a.remove();

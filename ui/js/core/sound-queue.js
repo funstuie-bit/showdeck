@@ -1,4 +1,4 @@
-// BACKSTAGE — bounded sound queue (Phase B).
+// SHOWDECK — bounded sound queue (Phase B).
 //
 // Pure module: no DOM, no timers, no WebAudio — node-testable. The
 // browser shell (ui/js/live/sounds.js) owns the clock: it pushes clips

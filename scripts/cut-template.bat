@@ -1,11 +1,11 @@
 @echo off
 rem ============================================================
-rem  BACKSTAGE cut script -- TEMPLATE
+rem  SHOWDECK cut script -- TEMPLATE
 rem  Plain text. Read every line before you run this file.
 rem
 rem  What it is: a hand-editable ffmpeg script that cuts clips
 rem  out of one recording, no re-encode. The Clips tool in
-rem  BACKSTAGE can generate a filled-in copy for you
+rem  SHOWDECK can generate a filled-in copy for you
 rem  (CUT SCRIPT then GENERATE); this template is for doing it
 rem  by hand.
 rem

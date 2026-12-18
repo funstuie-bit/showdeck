@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// BACKSTAGE bridge CLI.
+// SHOWDECK bridge CLI.
 //
 //   bun src/index.js [--handle <name>] [--key <eulerstream-api-key>] [--port <n>]
 //                    [--obs <host:port>] [--obs-pass <pw>] [--mock] [--mock-rate <rate>]
@@ -25,9 +25,9 @@ export const APP_VERSION = '0.4.0';
 
 /** Standard writable per-user data directory when running as a packaged app. */
 export function defaultPackagedDataDir(platform = process.platform, env = process.env, home = homedir()) {
-  if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'BACKSTAGE');
-  if (platform === 'win32') return join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'BACKSTAGE');
-  return join(env.XDG_DATA_HOME || join(home, '.local', 'share'), 'backstage');
+  if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'SHOWDECK');
+  if (platform === 'win32') return join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'SHOWDECK');
+  return join(env.XDG_DATA_HOME || join(home, '.local', 'share'), 'showdeck');
 }
 
 function openBrowser(url) {
@@ -58,10 +58,10 @@ function parseArgs(argv) {
       case '--ui-dir':    args.uiDir = argv[++i]; break;
       case '--data-dir':  args.dataDir = argv[++i]; break;
       case '--no-open':   args.noOpen = true; break;
-      case '--version':   console.log(`BACKSTAGE bridge ${APP_VERSION}`); process.exit(0); break;
+      case '--version':   console.log(`SHOWDECK bridge ${APP_VERSION}`); process.exit(0); break;
       case '--help':
         console.log('usage: bridge [--mock] [--mock-rate n] [--handle h] [--key k] [--port n] [--obs host:port] [--obs-pass pw] [--no-open]');
-        console.log('settings may also live in backstage.conf next to the bridge;');
+        console.log('settings may also live in showdeck.conf next to the bridge;');
         console.log('command-line flags always win over the file.');
         process.exit(0);
         break;
@@ -77,7 +77,7 @@ function fail(msg) {
 }
 
 function readConf(dir) {
-  const file = join(dir, 'backstage.conf');
+  const file = join(dir, 'showdeck.conf');
   if (!existsSync(file)) return {};
   const out = {};
   try {
@@ -112,9 +112,9 @@ function readConf(dir) {
 }
 
 function writeConf(dir, settings) {
-  const file = join(dir, 'backstage.conf');
+  const file = join(dir, 'showdeck.conf');
   const lines = [
-    '# BACKSTAGE local settings (saved from UI; gitignored — do not share)',
+    '# SHOWDECK local settings (saved from UI; gitignored — do not share)',
     settings.handle ? `handle=${settings.handle}` : '# handle=',
     settings.key ? `key=${settings.key}` : '# key=',
     `mock=${settings.mock ? 'true' : 'false'}`,
@@ -143,10 +143,10 @@ async function main() {
   const compiled = here.includes('$bunfs');
   const repoRoot = compiled ? process.cwd() : resolve(here, '..', '..');
 
-  const uiDir = resolve(cli.uiDir || process.env.BACKSTAGE_UI_DIR || join(repoRoot, 'ui'));
+  const uiDir = resolve(cli.uiDir || process.env.SHOWDECK_UI_DIR || join(repoRoot, 'ui'));
   const dataDir = resolve(
     cli.dataDir ||
-    process.env.BACKSTAGE_DATA_DIR ||
+    process.env.SHOWDECK_DATA_DIR ||
     (compiled ? defaultPackagedDataDir() : repoRoot)
   );
   mkdirSync(dataDir, { recursive: true });
@@ -176,7 +176,7 @@ async function main() {
 
   const sessionsDir = join(dataDir, 'sessions');
   const soundsDir = join(dataDir, 'sounds');
-  const stateStore = makeStateStore({ filePath: join(dataDir, 'backstage-state.json') });
+  const stateStore = makeStateStore({ filePath: join(dataDir, 'showdeck-state.json') });
 
   // Active source tracking (can be switched dynamically from the UI!)
   let currentMode = 'idle'; // 'idle' | 'mock' | 'tiktok'
@@ -294,7 +294,7 @@ async function main() {
           obsPass: args.obsPass || '',
         });
       } catch (e) {
-        console.warn('[conf] could not save backstage.conf:', e && e.message ? e.message : e);
+        console.warn('[conf] could not save showdeck.conf:', e && e.message ? e.message : e);
       }
     }
 
@@ -399,7 +399,7 @@ async function main() {
 
   const url = `http://${LOOPBACK_HOST}:${args.port}`;
   const eventsUrl = `ws://${LOOPBACK_HOST}:${args.port}/events`;
-  console.log(`BACKSTAGE bridge v${APP_VERSION} on ${url} — events at ${eventsUrl}`);
+  console.log(`SHOWDECK bridge v${APP_VERSION} on ${url} — events at ${eventsUrl}`);
 
   // Start OBS connection in background if configured (auto-retries if OBS opens later).
   if (args.obs) {

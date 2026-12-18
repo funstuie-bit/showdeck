@@ -1,8 +1,8 @@
-// BACKSTAGE — named-template store (scene layouts, Phase 4, task 4.1).
+// SHOWDECK — named-template store (scene layouts, Phase 4, task 4.1).
 //
 // The ONE module allowed to touch localStorage for saved scene templates;
 // tools import this API instead of reading storage themselves. Storage is a
-// plain { name: [layer, ...] } map under 'backstage.templates'.
+// plain { name: [layer, ...] } map under 'showdeck.templates'.
 //
 // Defensive style like brand.js: storage reads never throw (a corrupt or
 // missing store behaves like nothing is saved), every layer that passes
@@ -11,7 +11,7 @@
 
 import { LAYER_TYPES, cloneLayers } from '../core/layers.js';
 
-const KEY = 'backstage.templates';
+const KEY = 'showdeck.templates';
 
 // -- internal helpers --------------------------------------------------------
 
@@ -137,7 +137,7 @@ export function remove(name) {
 }
 
 /**
- * Download one saved template as backstage-template-NAME.json.
+ * Download one saved template as showdeck-template-NAME.json.
  * @param {string} name template name (sanitized before lookup)
  * @returns {boolean} true when the template existed and was downloaded
  */
@@ -145,7 +145,7 @@ export function exportFile(name) {
   const store = readStore();
   const key = sanitizeName(name);
   if (!Object.prototype.hasOwnProperty.call(store, key)) return false;
-  downloadJSON({ name: key, layers: store[key] }, 'backstage-template-' + key + '.json');
+  downloadJSON({ name: key, layers: store[key] }, 'showdeck-template-' + key + '.json');
   return true;
 }
 

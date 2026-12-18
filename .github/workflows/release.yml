@@ -1,4 +1,4 @@
-name: Release BACKSTAGE Installers
+name: Release SHOWDECK Installers
 
 on:
   push:
@@ -57,21 +57,21 @@ jobs:
           Push-Location bridge
           bun install
           Pop-Location
-          $stage = "dist/stage/BACKSTAGE-$ver-windows-x64"
+          $stage = "dist/stage/SHOWDECK-$ver-windows-x64"
           New-Item -ItemType Directory -Force -Path "$stage/ui" | Out-Null
-          bun build --compile bridge/src/index.js --target=bun-windows-x64 --outfile "$stage/backstage.exe"
+          bun build --compile bridge/src/index.js --target=bun-windows-x64 --outfile "$stage/showdeck.exe"
           Copy-Item -Recurse -Force ui/* "$stage/ui/"
           @"
           @echo off
           setlocal
-          set "BACKSTAGE_UI_DIR=%~dp0ui"
-          if not exist "%APPDATA%\BACKSTAGE\backstage.conf" (
-            start "" "%~dp0backstage.exe" --mock
+          set "SHOWDECK_UI_DIR=%~dp0ui"
+          if not exist "%APPDATA%\SHOWDECK\showdeck.conf" (
+            start "" "%~dp0showdeck.exe" --mock
           ) else (
-            start "" "%~dp0backstage.exe"
+            start "" "%~dp0showdeck.exe"
           )
-          "@ | Set-Content -Encoding ASCII "$stage/Start BACKSTAGE.bat"
-          Compress-Archive -Path "$stage/*" -DestinationPath "dist/BACKSTAGE-$ver-windows-x64.zip" -Force
+          "@ | Set-Content -Encoding ASCII "$stage/Start SHOWDECK.bat"
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/SHOWDECK-$ver-windows-x64.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64

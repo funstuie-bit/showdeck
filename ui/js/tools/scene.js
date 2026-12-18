@@ -1,4 +1,4 @@
-// BACKSTAGE — Scene maker (route #/scene).
+// SHOWDECK — Scene maker (route #/scene).
 // Powered by core/editor-shell.js with built-in full-frame scenes, saved
 // templates (store/templates.js), 16:9 / 9:16 toggle, and PNG export.
 

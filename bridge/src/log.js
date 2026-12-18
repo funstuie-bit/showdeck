@@ -1,4 +1,4 @@
-// BACKSTAGE session log (Phase 1, task 1.3).
+// SHOWDECK session log (Phase 1, task 1.3).
 // One JSON object per line, appended to <rootDir>/sessions/YYYY-MM-DD-<handle>.jsonl.
 
 import { appendFileSync, mkdirSync } from 'node:fs';

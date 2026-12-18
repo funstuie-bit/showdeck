@@ -1,4 +1,4 @@
-// BACKSTAGE — rule engine (gift-trigger actions, local), Phase 3.
+// SHOWDECK — rule engine (gift-trigger actions, local), Phase 3.
 //
 // Pure module: no DOM, no localStorage, no fetch — importable from node
 // tests (bridge/tests/rules.test.js) and from the browser alike. The UI

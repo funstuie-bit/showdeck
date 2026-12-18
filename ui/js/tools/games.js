@@ -1,4 +1,4 @@
-// BACKSTAGE — Games panel tool (route #/games).
+// SHOWDECK — Games panel tool (route #/games).
 //
 // Syncs Like Race goal & Gift Drop leaderboard size directly to the bridge
 // (/state) so OBS browser sources always use your real numbers — plus full

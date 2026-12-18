@@ -1,4 +1,4 @@
-// BACKSTAGE — history.js unit tests (node:test).
+// SHOWDECK — history.js unit tests (node:test).
 //
 // Each test loads its own fresh module instance: the appended query string
 // busts Node's ESM cache, so undo-stack state never leaks between cases.

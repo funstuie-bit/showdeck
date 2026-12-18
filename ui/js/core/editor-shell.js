@@ -1,4 +1,4 @@
-// BACKSTAGE — Shared visual layer editor shell.
+// SHOWDECK — Shared visual layer editor shell.
 //
 // Deduplicates Overlay, Scene, and Thumbnail editors while giving ALL THREE:
 // - Drag-to-move with magnetic center/thirds snap guides (Alt disables snap)

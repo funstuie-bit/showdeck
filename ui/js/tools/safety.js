@@ -1,4 +1,4 @@
-// BACKSTAGE - Safety (Phase 7)
+// SHOWDECK - Safety (Phase 7)
 // Instructions plus downloads for the port-check scripts, plus the
 // trust copy: everything here is plain text you can read first.
 
@@ -74,20 +74,20 @@ registerTool('safety', {
     p(c1, 'It lists every TCP port your machine is listening on and sorts them into three classes:');
     const ul = document.createElement('ul');
     ul.innerHTML = `
-      <li><span class="saf-green">FINE</span> — loopback only (<code>127.0.0.1</code>). Other machines on your network cannot reach it. The BACKSTAGE bridge binds this way, on purpose, and refuses to start otherwise.</li>
+      <li><span class="saf-green">FINE</span> — loopback only (<code>127.0.0.1</code>). Other machines on your network cannot reach it. The SHOWDECK bridge binds this way, on purpose, and refuses to start otherwise.</li>
       <li><span class="saf-amber">CHECK</span> — listening on a real network interface. Usually fine and often deliberate (file sharing, printers, games), but now you know it is there.</li>
-      <li><span class="saf-red">RISK</span> — a remote-control or tool port that should never face your LAN: RDP (3389), VNC (5900), OBS WebSocket (4455), the BACKSTAGE bridge (7777).</li>`;
+      <li><span class="saf-red">RISK</span> — a remote-control or tool port that should never face your LAN: RDP (3389), VNC (5900), OBS WebSocket (4455), the SHOWDECK bridge (7777).</li>`;
     c1.appendChild(ul);
 
     // -- the scripts --------------------------------------------------------
     const c2 = card('Run the check');
-    p(c2, 'Pick your platform. The script writes <code>backstage-safety-report.html</code> next to itself; open it in any browser.');
+    p(c2, 'Pick your platform. The script writes <code>showdeck-safety-report.html</code> next to itself; open it in any browser.');
     const row = document.createElement('div');
     row.className = 'saf-logos';
     row.appendChild(downloadBtn('Download .sh (macOS / Linux)', 'files/safety-check.unix.sh', 'safety-check.unix.sh'));
     row.appendChild(downloadBtn('Download .ps1 (Windows)', 'files/safety-check.windows.ps1', 'safety-check.windows.ps1'));
     c2.appendChild(row);
-    p(c2, 'Or run it straight from your BACKSTAGE folder: <code>sh scripts/safety-check.unix.sh</code> on Mac/Linux, <code>powershell -ExecutionPolicy Bypass -File scripts\\safety-check.windows.ps1</code> on Windows.');
+    p(c2, 'Or run it straight from your SHOWDECK folder: <code>sh scripts/safety-check.unix.sh</code> on Mac/Linux, <code>powershell -ExecutionPolicy Bypass -File scripts\\safety-check.windows.ps1</code> on Windows.');
 
     // -- trust --------------------------------------------------------------
     const c3 = card('Read it before you run it (please)');

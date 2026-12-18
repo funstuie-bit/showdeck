@@ -1,4 +1,4 @@
-// BACKSTAGE — undo/redo history stack.
+// SHOWDECK — undo/redo history stack.
 // Pure module: no DOM, no storage, no side effects.
 
 const LIMIT = 100;

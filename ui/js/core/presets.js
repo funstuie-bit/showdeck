@@ -1,4 +1,4 @@
-// BACKSTAGE — overlay preset library (Phase 2 task 2.1 + complement Phase A).
+// SHOWDECK — overlay preset library (Phase 2 task 2.1 + complement Phase A).
 //
 // Every preset is a plain array of layers in the EXACT layers.js schema:
 // fraction geometry (0..1, center-anchored: x/y are the layer CENTER) plus

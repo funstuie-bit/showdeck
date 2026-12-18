@@ -1,4 +1,4 @@
-// BACKSTAGE — tiny event bus. Keeps tools decoupled from each other.
+// SHOWDECK — tiny event bus. Keeps tools decoupled from each other.
 
 const listeners = new Map(); // topic -> Set<fn>
 

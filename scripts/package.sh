@@ -1,5 +1,5 @@
 #!/bin/sh
-# BACKSTAGE packager — builds self-contained installers for non-tech creators.
+# SHOWDECK packager — builds self-contained installers for non-tech creators.
 #
 # Usage:
 #   sh scripts/package.sh [version] [target-arch]
@@ -11,7 +11,7 @@
 #
 # Optional Apple Developer signing & notarization (macOS):
 #   APPLE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
-#   APPLE_NOTARY_PROFILE="backstage-notary" \
+#   APPLE_NOTARY_PROFILE="showdeck-notary" \
 #     sh scripts/package.sh 0.4.0
 
 set -e
@@ -27,7 +27,7 @@ case "$RAW_ARCH" in
 esac
 
 mkdir -p dist
-STAGE="dist/stage/backstage-$VERSION-$OS-$ARCH"
+STAGE="dist/stage/showdeck-$VERSION-$OS-$ARCH"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
 
@@ -42,50 +42,50 @@ fi
 echo "[package] installing bridge dependencies..."
 ( cd bridge && bun install --silent )
 
-BIN_NAME="backstage-$OS-$ARCH"
+BIN_NAME="showdeck-$OS-$ARCH"
 echo "[package] compiling bridge executable (bun-$OS-$ARCH)..."
 bun build --compile bridge/src/index.js "--target=bun-$OS-$ARCH" --outfile "$STAGE/$BIN_NAME"
 
-# -- macOS: True self-contained BACKSTAGE.app + drag-to-Applications .dmg ----
+# -- macOS: True self-contained SHOWDECK.app + drag-to-Applications .dmg ----
 if [ "$OS" = "darwin" ]; then
-  APP="$STAGE/BACKSTAGE.app"
+  APP="$STAGE/SHOWDECK.app"
   mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/ui"
 
-  cp "$STAGE/$BIN_NAME" "$APP/Contents/MacOS/backstage-bin"
-  chmod +x "$APP/Contents/MacOS/backstage-bin"
+  cp "$STAGE/$BIN_NAME" "$APP/Contents/MacOS/showdeck-bin"
+  chmod +x "$APP/Contents/MacOS/showdeck-bin"
 
   # Bundle the entire UI INSIDE the .app so dragging it to /Applications works!
   rsync -a --exclude '.DS_Store' ui/ "$APP/Contents/Resources/ui/"
 
-  if [ -f assets/BACKSTAGE.icns ]; then
-    cp assets/BACKSTAGE.icns "$APP/Contents/Resources/BACKSTAGE.icns"
+  if [ -f assets/SHOWDECK.icns ]; then
+    cp assets/SHOWDECK.icns "$APP/Contents/Resources/SHOWDECK.icns"
   fi
 
   cat > "$APP/Contents/MacOS/launch" <<'LAUNCH'
 #!/bin/sh
-# Self-contained BACKSTAGE.app launcher.
+# Self-contained SHOWDECK.app launcher.
 # Serves UI from Contents/Resources/ui and stores user settings, sessions,
-# state & custom sounds in ~/Library/Application Support/BACKSTAGE.
+# state & custom sounds in ~/Library/Application Support/SHOWDECK.
 MACOS="$(cd "$(dirname "$0")" && pwd)"
 RES="$MACOS/../Resources"
-DATA="$HOME/Library/Application Support/BACKSTAGE"
+DATA="$HOME/Library/Application Support/SHOWDECK"
 mkdir -p "$DATA"
 
-# If BACKSTAGE is already running on 127.0.0.1:7777, just open the browser tab!
+# If SHOWDECK is already running on 127.0.0.1:7777, just open the browser tab!
 if curl -fsS --max-time 1 http://127.0.0.1:7777/api/status >/dev/null 2>&1; then
   open "http://127.0.0.1:7777"
   exit 0
 fi
 
-export BACKSTAGE_UI_DIR="$RES/ui"
-export BACKSTAGE_DATA_DIR="$DATA"
+export SHOWDECK_UI_DIR="$RES/ui"
+export SHOWDECK_DATA_DIR="$DATA"
 
-# First-ever launch (no backstage.conf yet): start in Mock Mode so the creator
+# First-ever launch (no showdeck.conf yet): start in Mock Mode so the creator
 # immediately sees live events, alerts & games working out of the box.
-if [ ! -f "$DATA/backstage.conf" ]; then
-  exec "$MACOS/backstage-bin" --mock "$@"
+if [ ! -f "$DATA/showdeck.conf" ]; then
+  exec "$MACOS/showdeck-bin" --mock "$@"
 else
-  exec "$MACOS/backstage-bin" "$@"
+  exec "$MACOS/showdeck-bin" "$@"
 fi
 LAUNCH
   chmod +x "$APP/Contents/MacOS/launch"
@@ -95,13 +95,13 @@ LAUNCH
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>BACKSTAGE</string>
-  <key>CFBundleDisplayName</key><string>BACKSTAGE</string>
-  <key>CFBundleIdentifier</key><string>dev.backstage.app</string>
+  <key>CFBundleName</key><string>SHOWDECK</string>
+  <key>CFBundleDisplayName</key><string>SHOWDECK</string>
+  <key>CFBundleIdentifier</key><string>dev.showdeck.app</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleExecutable</key><string>launch</string>
-  <key>CFBundleIconFile</key><string>BACKSTAGE</string>
+  <key>CFBundleIconFile</key><string>SHOWDECK</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -114,13 +114,13 @@ PLIST
     echo "[package] signing with Developer ID: $APPLE_SIGN_IDENTITY"
     codesign --force --deep --options runtime --timestamp --sign "$APPLE_SIGN_IDENTITY" "$APP"
   else
-    echo "[package] ad-hoc signing BACKSTAGE.app (set APPLE_SIGN_IDENTITY for Gatekeeper-free builds)"
+    echo "[package] ad-hoc signing SHOWDECK.app (set APPLE_SIGN_IDENTITY for Gatekeeper-free builds)"
     codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
   fi
 
   # Build drag-to-Applications .dmg via native macOS hdiutil
   DMG_SRC="dist/stage/dmg-$VERSION-$ARCH"
-  DMG_OUT="dist/BACKSTAGE-$VERSION-macos-$ARCH.dmg"
+  DMG_OUT="dist/SHOWDECK-$VERSION-macos-$ARCH.dmg"
   rm -rf "$DMG_SRC" "$DMG_OUT"
   mkdir -p "$DMG_SRC"
   cp -R "$APP" "$DMG_SRC/"
@@ -128,7 +128,7 @@ PLIST
 
   echo "[package] creating $DMG_OUT..."
   hdiutil create \
-    -volname "BACKSTAGE $VERSION" \
+    -volname "SHOWDECK $VERSION" \
     -srcfolder "$DMG_SRC" \
     -ov -format UDZO \
     "$DMG_OUT" >/dev/null
@@ -149,15 +149,15 @@ fi
 
 # -- Linux tarball -----------------------------------------------------------
 rsync -a --exclude '.DS_Store' ui/ "$STAGE/ui/"
-cat > "$STAGE/run-backstage.sh" <<RUN
+cat > "$STAGE/run-showdeck.sh" <<RUN
 #!/bin/sh
 DIR="\$(cd "\$(dirname "\$0")" && pwd)"
-export BACKSTAGE_UI_DIR="\$DIR/ui"
+export SHOWDECK_UI_DIR="\$DIR/ui"
 exec "\$DIR/$BIN_NAME" "\$@"
 RUN
-chmod +x "$STAGE/run-backstage.sh"
+chmod +x "$STAGE/run-showdeck.sh"
 
-TAR_OUT="dist/BACKSTAGE-$VERSION-$OS-$ARCH.tar.gz"
-tar -czf "$TAR_OUT" -C dist/stage "backstage-$VERSION-$OS-$ARCH"
+TAR_OUT="dist/SHOWDECK-$VERSION-$OS-$ARCH.tar.gz"
+tar -czf "$TAR_OUT" -C dist/stage "showdeck-$VERSION-$OS-$ARCH"
 echo "[package] built: $TAR_OUT ($(du -h "$TAR_OUT" | cut -f1))"
 rm -rf dist/stage

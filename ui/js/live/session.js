@@ -1,4 +1,4 @@
-// BACKSTAGE — Persistent Live Session & Rules Engine Singleton.
+// SHOWDECK — Persistent Live Session & Rules Engine Singleton.
 //
 // Previously, counters, feed history, and the rules executor lived inside
 // live.js's mount(), so navigating to Overlay / Games / Brand reset every
@@ -19,9 +19,9 @@ import { newRule, match, apply, applyRules } from './rules.js';
 import { makeSounds } from './sounds.js';
 import { makeTts } from './tts.js';
 
-const GOAL_KEY = 'backstage.goal';
-const RULES_KEY = 'backstage.rules';
-const GAMES_KEY = 'backstage.games';
+const GOAL_KEY = 'showdeck.goal';
+const RULES_KEY = 'showdeck.rules';
+const GAMES_KEY = 'showdeck.games';
 const GOAL_DEFAULT = 5000;
 const GAME_IDS = ['none', 'likerace', 'giftdrop'];
 const FEED_LIMIT = 80;
@@ -500,7 +500,7 @@ export async function switchBridgeSource(opts) {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'X-Requested-With': 'backstage',
+      'X-Requested-With': 'showdeck',
     },
     body: JSON.stringify(opts || {}),
   });
@@ -517,7 +517,7 @@ export async function controlObs(opts) {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'X-Requested-With': 'backstage',
+      'X-Requested-With': 'showdeck',
     },
     body: JSON.stringify(opts || {}),
   });

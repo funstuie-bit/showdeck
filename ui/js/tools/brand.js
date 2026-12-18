@@ -1,4 +1,4 @@
-// BACKSTAGE — Brand Kit panel (route #/brand).
+// SHOWDECK — Brand Kit panel (route #/brand).
 //
 // Single place to configure channel name, tagline, accent + text colors,
 // channel logo, and all six social handles. Persists to localStorage AND

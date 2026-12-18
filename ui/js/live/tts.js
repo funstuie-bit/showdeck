@@ -1,4 +1,4 @@
-// BACKSTAGE — speech queue (Phase 3). Browser-only module.
+// SHOWDECK — speech queue (Phase 3). Browser-only module.
 //
 // makeTts() wraps speechSynthesis with a bounded queue: at most 5 pending
 // utterances — when a sixth arrives the OLDEST pending one is dropped and

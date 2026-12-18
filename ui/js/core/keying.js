@@ -1,4 +1,4 @@
-// BACKSTAGE — keying core (Phase 4.2).
+// SHOWDECK — keying core (Phase 4.2).
 //
 // Pure image algebra for the thumbnail maker: YCbCr chroma-key with a soft
 // ramp, corner flood fill for plain walls, and source-over compositing.

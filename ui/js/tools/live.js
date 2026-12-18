@@ -1,4 +1,4 @@
-// BACKSTAGE — Live Panel tool (route #/live).
+// SHOWDECK — Live Panel tool (route #/live).
 //
 // Powered by live/session.js so counters, feed history, and rules keep running
 // even when you flip over to Overlay, Games, or Brand mid-stream.

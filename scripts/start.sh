@@ -1,5 +1,5 @@
 #!/bin/sh
-# BACKSTAGE dev launcher. Works with either Bun or Node 20+.
+# SHOWDECK dev launcher. Works with either Bun or Node 20+.
 #   ./scripts/start.sh --mock              fake event stream, no TikTok
 #   ./scripts/start.sh --handle someuser   real TikTok LIVE (must be live)
 cd "$(dirname "$0")/.." || exit 1

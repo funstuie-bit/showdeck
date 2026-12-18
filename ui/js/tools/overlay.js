@@ -1,4 +1,4 @@
-// BACKSTAGE — Overlay maker (route #/overlay).
+// SHOWDECK — Overlay maker (route #/overlay).
 // Powered by core/editor-shell.js with 20 live-preview presets, saved layouts,
 // 16:9 & 9:16 vertical TikTok canvas toggle, and multi-resolution PNG export.
 
@@ -9,7 +9,7 @@ import { renderDOM } from '../core/render-dom.js';
 import { PRESETS, PRESET_META } from '../core/presets.js';
 import { mountLayerEditor } from '../core/editor-shell.js';
 
-const STORE_KEY = 'backstage.overlays';
+const STORE_KEY = 'showdeck.overlays';
 const GROUP_ORDER = ['screens', 'lower-thirds', 'alerts', 'counters', 'frames'];
 const GROUP_TITLES = {
   screens: 'SCREENS',
@@ -209,7 +209,7 @@ registerTool('overlay', {
     expJson.className = 'ed-btn';
     expJson.textContent = 'Export JSON';
     expJson.addEventListener('click', () => {
-      downloadText(JSON.stringify(ed.getLayers(), null, 2), 'backstage-overlay.json', 'application/json');
+      downloadText(JSON.stringify(ed.getLayers(), null, 2), 'showdeck-overlay.json', 'application/json');
       emitStatus('overlay: layout JSON downloaded', 'ok');
     });
 

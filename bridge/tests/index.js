@@ -1,4 +1,4 @@
-// BACKSTAGE test directory entry.
+// SHOWDECK test directory entry.
 //
 // Node v22's test runner does not scan directory arguments: `node --test
 // bridge/tests/` spawns the directory itself as the test entry, which fails

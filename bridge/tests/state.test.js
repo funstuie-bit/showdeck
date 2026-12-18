@@ -12,9 +12,9 @@ import { defaultPackagedDataDir } from '../src/index.js';
 import { parseOverlayOptions, buildWidgetUrl } from '../../ui/js/core/widget-url.js';
 
 test('defaultPackagedDataDir: resolves standard OS app-support paths', () => {
-  assert.equal(defaultPackagedDataDir('darwin', {}, '/Users/alice'), '/Users/alice/Library/Application Support/BACKSTAGE');
-  assert.equal(defaultPackagedDataDir('win32', { APPDATA: 'C:\\Users\\alice\\AppData\\Roaming' }, 'C:\\Users\\alice'), 'C:\\Users\\alice\\AppData\\Roaming/BACKSTAGE');
-  assert.equal(defaultPackagedDataDir('linux', {}, '/home/alice'), '/home/alice/.local/share/backstage');
+  assert.equal(defaultPackagedDataDir('darwin', {}, '/Users/alice'), '/Users/alice/Library/Application Support/SHOWDECK');
+  assert.equal(defaultPackagedDataDir('win32', { APPDATA: 'C:\\Users\\alice\\AppData\\Roaming' }, 'C:\\Users\\alice'), 'C:\\Users\\alice\\AppData\\Roaming/SHOWDECK');
+  assert.equal(defaultPackagedDataDir('linux', {}, '/home/alice'), '/home/alice/.local/share/showdeck');
 });
 
 test('makeStateStore: defaults, patch, clamping, featured & disk persistence', () => {
@@ -155,7 +155,7 @@ test('server integration: /state WS sync, /featured DELETE, /api/sounds, /api/se
     assert.equal(noHdr.status, 403);
     const withHdr = await fetch(base + '/api/connect', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'backstage' },
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'showdeck' },
       body: JSON.stringify({ mode: 'mock' }),
     });
     assert.equal(withHdr.status, 200);
@@ -173,7 +173,7 @@ test('server integration: /state WS sync, /featured DELETE, /api/sounds, /api/se
     // Custom sounds upload, serve, delete
     const up = await fetch(base + '/api/sounds', {
       method: 'POST',
-      headers: { 'X-Requested-With': 'backstage', 'X-Sound-Name': 'Boom!.wav' },
+      headers: { 'X-Requested-With': 'showdeck', 'X-Sound-Name': 'Boom!.wav' },
       body: Buffer.from('RIFF0000WAVE'),
     });
     assert.equal(up.status, 200);
@@ -184,7 +184,7 @@ test('server integration: /state WS sync, /featured DELETE, /api/sounds, /api/se
     assert.equal(served.headers.get('content-type'), 'audio/wav');
     const delSound = await fetch(base + '/api/sounds/boom.wav', {
       method: 'DELETE',
-      headers: { 'X-Requested-With': 'backstage' },
+      headers: { 'X-Requested-With': 'showdeck' },
     });
     assert.equal(delSound.status, 200);
     assert.equal((await fetch(base + '/sounds/boom.wav')).status, 404);

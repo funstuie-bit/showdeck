@@ -1,4 +1,4 @@
-// BACKSTAGE — obs-websocket v5 client (Phase 3). Node only (node:crypto + ws).
+// SHOWDECK — obs-websocket v5 client (Phase 3). Node only (node:crypto + ws).
 //
 // connectObs({host, port, password}) completes the v5 handshake and
 // resolves to { setScene(name), close() }. Protocol (OBS Studio 28+):

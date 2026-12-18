@@ -1,5 +1,5 @@
 {
-  "name": "backstage-bridge",
+  "name": "showdeck-bridge",
   "type": "module",
   "license": "MIT",
   "private": true,
