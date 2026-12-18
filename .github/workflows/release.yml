@@ -16,14 +16,7 @@ permissions:
 
 jobs:
   build-macos:
-    strategy:
-      matrix:
-        include:
-          - runner: macos-latest
-            arch: arm64
-          - runner: macos-latest
-            arch: x64
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -32,11 +25,13 @@ jobs:
         run: |
           V="${{ github.event.inputs.version || github.ref_name }}"
           echo "version=${V#v}" >> "$GITHUB_OUTPUT"
-      - name: Build macOS .dmg
-        run: sh scripts/package.sh "${{ steps.ver.outputs.version }}" "${{ matrix.arch }}"
+      - name: Build macOS arm64 & x64 .dmg installers
+        run: |
+          sh scripts/package.sh "${{ steps.ver.outputs.version }}" arm64
+          sh scripts/package.sh "${{ steps.ver.outputs.version }}" x64
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-${{ matrix.arch }}
+          name: macos-dmgs
           path: dist/*.dmg
 
   build-windows:
