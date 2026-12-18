@@ -1,6 +1,7 @@
 {
   "name": "backstage-bridge",
   "type": "module",
+  "license": "MIT",
   "private": true,
   "dependencies": {
     "tiktok-live-connector": "^2.6.0",

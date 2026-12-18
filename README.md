@@ -28,6 +28,9 @@
 ### Live Overlay Games — 2D Physics Gift Drop & Real-Time Preview
 ![BACKSTAGE Games Gift Drop](docs/screenshots/games-giftdrop.png)
 
+### Clips Planner — Visual Hype-Spike Waveform & FFmpeg Cut Scripts
+![BACKSTAGE Clips Hype Spikes](docs/screenshots/clips-spikes.png)
+
 ### Brand Kit — Synced Live to OBS & All Editors
 ![BACKSTAGE Brand Kit](docs/screenshots/brand-kit.png)
 
@@ -144,3 +147,7 @@ Settings, brand kits, rules, and layouts stay strictly on your machine
 (`localStorage`, `backstage-state.json`, `backstage.conf`, `sounds/`,
 `sessions/`). Nothing leaves your machine except the TikTok LIVE connection
 itself.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
