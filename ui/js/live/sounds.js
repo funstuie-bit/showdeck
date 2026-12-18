@@ -251,11 +251,97 @@ export function makeSounds() {
     live.clear();
   }
 
+  const customFiles = new Map(); // id -> { id, filename, url }
+
+  async function syncCustom(list) {
+    let items = list;
+    if (!Array.isArray(items)) {
+      try {
+        const res = await fetch('/api/sounds');
+        if (!res.ok) return listIds();
+        const data = await res.json();
+        items = Array.isArray(data.sounds) ? data.sounds : [];
+      } catch {
+        return listIds();
+      }
+    }
+    const nextIds = new Set(items.map((x) => x.id));
+    // Drop removed custom sounds (never drop built-in synths)
+    for (const oldId of customFiles.keys()) {
+      if (!nextIds.has(oldId)) {
+        customFiles.delete(oldId);
+        if (!SOUND_IDS.includes(oldId)) cache.delete(oldId);
+      }
+    }
+    for (const item of items) {
+      customFiles.set(item.id, item);
+      load(item.id, item.url).catch((err) =>
+        console.warn('[sounds] failed to decode "' + item.filename + '":', err)
+      );
+    }
+    return listIds();
+  }
+
+  async function upload(file) {
+    if (!file) throw new Error('no file selected');
+    const buf = await file.arrayBuffer();
+    const res = await fetch('/api/sounds', {
+      method: 'POST',
+      headers: {
+        'X-Requested-With': 'backstage',
+        'X-Sound-Name': file.name,
+        'Content-Type': 'application/octet-stream',
+      },
+      body: buf,
+    });
+    if (!res.ok) {
+      const msg = await res.text().catch(() => 'upload failed');
+      throw new Error(msg || 'HTTP ' + res.status);
+    }
+    const data = await res.json();
+    if (Array.isArray(data.sounds)) await syncCustom(data.sounds);
+    return data.added;
+  }
+
+  async function remove(filename) {
+    const res = await fetch('/api/sounds/' + encodeURIComponent(filename), {
+      method: 'DELETE',
+      headers: { 'X-Requested-With': 'backstage' },
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (Array.isArray(data.sounds)) await syncCustom(data.sounds);
+    return listIds();
+  }
+
+  function listIds() {
+    const out = SOUND_IDS.slice();
+    for (const id of customFiles.keys()) {
+      if (!out.includes(id)) out.push(id);
+    }
+    return out;
+  }
+
+  function getCustom() {
+    return Array.from(customFiles.values());
+  }
+
   /** Resume a suspended context (safe to call repeatedly). */
   function unlock() {
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
   }
   document.addEventListener('click', unlock, { once: true });
 
-  return { ids: SOUND_IDS.slice(), load, play, stop, unlock };
+  return {
+    ids: SOUND_IDS.slice(),
+    listIds,
+    getCustom,
+    syncCustom,
+    upload,
+    remove,
+    load,
+    play,
+    stop,
+    unlock,
+  };
 }

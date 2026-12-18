@@ -1,31 +1,23 @@
 // BACKSTAGE — live/bridge WebSocket client (shared by every live tool).
 //
-// One module-level socket to the bridge. Every parsed event is re-emitted
-// on the bus as topic 'event' for tools to render; the connection
-// lifecycle is topic 'bridge-status' with {state, source}, where source
-// is the text of the first system event seen (e.g. 'mock'). When the
-// socket drops, retries back off 1s, 2s, 4s ... capped at 10s — but only
-// while at least one tool is listening (subscribed via onEvent()).
+// One module-level socket to the bridge. Stream events re-emit on the bus as
+// topic 'event'; sync/control frames emit dedicated topics ('bridge-state',
+// 'obs-status', 'bridge-meta', 'bridge-featured', 'bridge-alert',
+// 'sounds-changed') so they never clutter the user-visible event feed.
 
 import { on, emit } from '../core/bus.js';
 
 const BACKOFF_FIRST_MS = 1000;
 const BACKOFF_CAP_MS = 10000;
 
-let started = false;    // startBridge() has been called at least once
-let socket = null;      // the live WebSocket, null between attempts
-let retryTimer = null; // pending setTimeout id for the next attempt
+let started = false;
+let socket = null;
+let retryTimer = null;
 let backoffMs = BACKOFF_FIRST_MS;
-let listeners = 0;     // tools currently subscribed via onEvent()
-let source = null;     // text of the first system event seen (sticky)
-let lastStatus = null; // last emitted {state, source}
+let listeners = 0;
+let source = null;
+let lastStatus = null;
 
-/**
- * WebSocket URL of the bridge /events endpoint. Served pages (http/https)
- * reuse the current host; a page opened straight from disk (file://)
- * falls back to the bridge's default port.
- * @returns {string}
- */
 export function liveUrl() {
   if (location.protocol === 'http:' || location.protocol === 'https:') {
     return 'ws://' + location.host + '/events';
@@ -33,26 +25,14 @@ export function liveUrl() {
   return 'ws://127.0.0.1:7777/events';
 }
 
-/**
- * The most recent bridge-status object ({state, source}), or null before
- * the first status. Returns a copy.
- * @returns {{state: string, source: string|null}|null}
- */
 export function status() {
   if (!lastStatus) return null;
   return { state: lastStatus.state, source: lastStatus.source };
 }
 
-/**
- * Subscribe to bridge events. Same shape as bus.on('event', fn) but
- * counted, so the auto-reconnect loop only runs while somebody listens.
- * @param {(event: object) => void} fn
- * @returns {() => void} unsubscribe
- */
 export function onEvent(fn) {
-  const offBus = on('event', fn); // same contract as bus.on('event', fn)
+  const offBus = on('event', fn);
   listeners += 1;
-  // Somebody started caring again after we gave up: pick the socket up.
   if (started && !socket && !retryTimer) connect();
   return () => {
     listeners = Math.max(0, listeners - 1);
@@ -66,7 +46,7 @@ function setStatus(state) {
 }
 
 function scheduleRetry() {
-  if (listeners <= 0) return; // nobody listening — stay offline
+  if (listeners <= 0) return;
   clearTimeout(retryTimer);
   const wait = backoffMs;
   backoffMs = Math.min(backoffMs * 2, BACKOFF_CAP_MS);
@@ -91,7 +71,7 @@ function connect() {
   socket = ws;
 
   ws.onopen = () => {
-    backoffMs = BACKOFF_FIRST_MS; // a good connect resets the ladder
+    backoffMs = BACKOFF_FIRST_MS;
     setStatus('live');
   };
 
@@ -100,56 +80,69 @@ function connect() {
     try {
       event = JSON.parse(typeof msg.data === 'string' ? msg.data : '');
     } catch {
-      return; // the bridge only ever sends JSON; anything else is noise
+      return;
     }
     if (!event || typeof event !== 'object' || typeof event.type !== 'string') {
       return;
     }
-    if (event.type === 'system' && source === null && typeof event.text === 'string') {
-      source = event.text; // e.g. 'mock' or 'connected' — first one wins
-      // Re-announce so tools already showing a status can pick the source
-      // up without waiting for the next state change.
+
+    // Bridge control & sync messages route to dedicated bus topics.
+    if (event.type === 'state' && event.state) {
+      emit('bridge-state', event.state);
+      return;
+    }
+    if (event.type === 'obs-status' && event.obs) {
+      emit('obs-status', event.obs);
+      return;
+    }
+    if (event.type === 'bridge-meta' && event.meta) {
+      if (typeof event.meta.source === 'string') {
+        source = event.meta.source;
+        if (lastStatus) setStatus(lastStatus.state);
+      }
+      emit('bridge-meta', event.meta);
+      return;
+    }
+    if (event.type === 'featured') {
+      emit('bridge-featured', event.item || null);
+      return;
+    }
+    if (event.type === 'alert') {
+      emit('bridge-alert', event);
+      return;
+    }
+    if (event.type === 'sounds-changed' && Array.isArray(event.sounds)) {
+      emit('sounds-changed', event.sounds);
+      return;
+    }
+
+    if (event.type === 'system' && typeof event.text === 'string') {
+      source = event.text;
       if (lastStatus) setStatus(lastStatus.state);
     }
     emit('event', event);
   };
 
   ws.onerror = () => {
-    // A failed connect is always followed by onclose; closing here routes
-    // every failure through that single handler below.
     if (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN) {
       ws.close();
     }
   };
 
   ws.onclose = () => {
-    if (socket !== ws) return; // a newer attempt already replaced this socket
+    if (socket !== ws) return;
     socket = null;
     setStatus(listeners > 0 ? 'retrying' : 'offline');
     scheduleRetry();
   };
 }
 
-/**
- * Open the bridge socket. Idempotent: module-level singleton, safe to
- * call on every tool mount. Events arrive on bus topic 'event', the
- * lifecycle on 'bridge-status' ({state:'live'|'offline'|'retrying', source}).
- * @returns {void}
- */
 export function startBridge() {
   started = true;
-  if (socket || retryTimer) return; // already connected, or on our way back
+  if (socket || retryTimer) return;
   connect();
 }
 
-/**
- * Send an action (e.g. {do:'obs', scene:'Wheel Spin'}) to the bridge over
- * the live socket, the outbound counterpart of the event stream. Actions
- * are fire-and-forget: when the bridge is not connected the action is
- * dropped with a console warning — never queued, never thrown.
- * @param {object} obj JSON-serializable action
- * @returns {boolean} true when the action was actually sent
- */
 export function sendAction(obj) {
   if (!socket || socket.readyState !== WebSocket.OPEN) {
     console.warn('[ws] sendAction dropped (bridge not connected):', obj);

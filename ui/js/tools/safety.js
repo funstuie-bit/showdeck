@@ -5,6 +5,7 @@
 import { registerTool, emitStatus } from '../main.js';
 
 const style = document.createElement('style');
+style.id = 'safety-styles';
 style.textContent = `
   .saf-wrap { display: grid; gap: 18px; max-width: 860px; }
   .saf-card { background: #17181b; border: 1px solid #2a2c31; border-radius: 10px; padding: 18px 20px; }
@@ -63,7 +64,7 @@ registerTool('safety', {
   title: 'Safety',
   group: 'PROTECT',
   mount(el) {
-    document.head.appendChild(style);
+    if (!document.getElementById('safety-styles')) document.head.appendChild(style);
 
     const wrap = document.createElement('div');
     wrap.className = 'saf-wrap';

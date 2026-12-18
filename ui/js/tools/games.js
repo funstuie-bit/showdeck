@@ -1,149 +1,103 @@
 // BACKSTAGE — Games panel tool (route #/games).
 //
-// Config screen for the overlay mini-games: pick the active game (none /
-// like race / gift drop), set the like goal and the leaderboard size, and
-// copy the widget URL for each game into an OBS browser source. Test
-// buttons fire synthetic events through the exact bus path live/ws.js
-// takes for real events, so rules, feed and games can be exercised
-// without a live stream. Config persists in localStorage
-// ('backstage.games') — which OBS's embedded browser cannot read, hence
-// the honest note rendered below. Scoped styles arrive via a <style>
-// element from this module — app.css is never touched.
+// Syncs Like Race goal & Gift Drop leaderboard size directly to the bridge
+// (/state) so OBS browser sources always use your real numbers — plus full
+// http://127.0.0.1:<port>/#/overlay-live?... copyable URLs, 16:9 / 9:16
+// layout options, and an embedded live preview right beside the test buttons.
 
 import { registerTool } from '../main.js';
-import { emit as busEmit } from '../core/bus.js';
+import { on as busOn } from '../core/bus.js';
 import { buildWidgetUrl } from '../core/widget-url.js';
+import { initSession, getState, setGamesConfig, injectEvent } from '../live/session.js';
 
-const GAMES_KEY = 'backstage.games';
-const GAME_IDS = ['none', 'likerace', 'giftdrop'];
-const LIKE_GOAL_DEFAULT = 1000;
-const BOARD_DEFAULT = 10;
-const BOARD_MAX = 60; // same ceiling as the widget feed caps
-const OVERLAY_BASE = '#/overlay-live';
-
-// -- helpers ----------------------------------------------------------------
+const BOARD_MAX = 60;
 
 function ensureStyles() {
   if (document.getElementById('games-tool-css')) return;
   const style = document.createElement('style');
   style.id = 'games-tool-css';
   style.textContent = `
-.games-panel { max-width: 860px; }
-
+.games-panel { max-width: 980px; }
 .games-section-title {
-  font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase;
-  color: var(--muted); margin-bottom: 8px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.1em;
+  text-transform: uppercase; color: var(--muted); margin-bottom: 8px;
 }
-
-.games-config {
+.games-card {
   background: var(--panel); border: 1px solid var(--border);
-  border-radius: 8px; padding: 12px 14px; margin: 0 0 18px;
-  display: flex; flex-direction: column; gap: 10px; font-size: 13px;
+  border-radius: 10px; padding: 14px 16px; margin: 0 0 16px;
 }
-.games-row { display: flex; align-items: center; gap: 10px; }
+.games-config { display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.games-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .games-label {
   font-size: 10.5px; letter-spacing: 0.09em; text-transform: uppercase;
   color: var(--muted); min-width: 140px;
 }
 .games-row select, .games-row input {
   background: var(--bg); border: 1px solid var(--border);
-  color: var(--text); border-radius: 6px; padding: 5px 8px; font: inherit;
+  color: var(--text); border-radius: 6px; padding: 6px 9px; font: inherit; font-size: 13px;
 }
-.games-row input { width: 110px; }
-
-.games-tests { margin: 0 0 18px; }
+.games-row input[type="number"] { width: 115px; }
 .games-tests-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 .games-btn {
   background: var(--panel-2); border: 1px solid var(--border);
-  color: var(--text); border-radius: 6px; padding: 6px 16px;
-  font: inherit; cursor: pointer;
+  color: var(--text); border-radius: 6px; padding: 6px 14px;
+  font: inherit; font-size: 12.5px; cursor: pointer;
 }
-.games-btn:hover { border-color: var(--accent); color: #fff; }
-.games-btn.games-fire {
-  border-color: var(--warn); font-weight: 700;
-}
-
-.games-links { margin: 0 0 18px; }
-.games-link-row { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
-.games-link-row .games-link-label {
-  min-width: 140px; font-size: 12px; color: var(--muted);
-}
+.games-btn:hover { border-color: var(--accent); color: #fff; background: var(--accent-dim); }
+.games-btn.games-fire { border-color: var(--warn); color: var(--warn); font-weight: 700; }
+.games-btn.primary { border-color: var(--accent); background: var(--accent-dim); color: #fff; font-weight: 600; }
+.games-link-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.games-link-label { min-width: 110px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
 .games-link-row input {
-  flex: 1; background: var(--bg); border: 1px solid var(--border);
+  flex: 1; min-width: 220px; background: var(--bg); border: 1px solid var(--border);
   color: var(--muted); border-radius: 6px; padding: 6px 10px;
-  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px;
+  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px;
 }
-
-.games-note {
-  margin: 0 0 18px; font-size: 12px; color: var(--muted);
-  opacity: .8; line-height: 1.5;
+.games-preview-shell {
+  margin-top: 10px; border: 1px solid var(--border); border-radius: 8px;
+  overflow: hidden; background: radial-gradient(circle at 30% 30%, #242836, #0e1015);
+  width: 100%; aspect-ratio: 16 / 9; max-height: 360px;
+}
+.games-preview-shell.vertical {
+  aspect-ratio: 9 / 16; max-width: 240px; max-height: 426px; margin-left: auto; margin-right: auto;
+}
+.games-preview-shell iframe { width: 100%; height: 100%; border: 0; display: block; background: transparent; }
+.games-sync-pill {
+  font-size: 12px; color: var(--ok); margin-top: 6px;
 }
 `;
   document.head.appendChild(style);
 }
-
-// Stored as JSON {game, likeGoal, board}; re-sanitized on load so a
-// hand-edited / stale value can never break the panel (same defensive
-// style as the rules store in live.js).
-function sanitizeConfig(raw) {
-  const r = raw && typeof raw === 'object' ? raw : {};
-  const goal = Number(r.likeGoal);
-  const board = Number(r.board);
-  return {
-    game: GAME_IDS.includes(r.game) ? r.game : 'none',
-    likeGoal: Number.isFinite(goal) && goal > 0 ? Math.floor(goal) : LIKE_GOAL_DEFAULT,
-    board:
-      Number.isFinite(board) && board > 0
-        ? Math.min(BOARD_MAX, Math.floor(board))
-        : BOARD_DEFAULT,
-  };
-}
-
-function readConfig() {
-  try {
-    return sanitizeConfig(JSON.parse(localStorage.getItem(GAMES_KEY) || 'null'));
-  } catch {
-    return sanitizeConfig(null); // junk in storage — start from defaults
-  }
-}
-
-function writeConfig(cfg) {
-  try {
-    localStorage.setItem(GAMES_KEY, JSON.stringify(cfg));
-  } catch {
-    // storage blocked (private mode etc.) — the session copy still works
-  }
-}
-
-// -- the tool ---------------------------------------------------------------
 
 registerTool('games', {
   title: 'Games',
   group: 'LIVE',
   mount(el) {
     ensureStyles();
+    initSession();
 
-    const cfg = readConfig();
+    const s = getState();
+    let previewGame = s.games.game === 'giftdrop' ? 'giftdrop' : 'likerace';
+    let layout = 'horizontal';
+    let theme = 'dark';
 
     const root = document.createElement('div');
     root.className = 'games-panel';
 
     const title = document.createElement('h1');
     title.className = 'panel-title';
-    title.textContent = 'Games';
-    root.appendChild(title);
-
+    title.textContent = 'Live Overlay Games';
     const lede = document.createElement('p');
     lede.className = 'lede';
     lede.textContent =
-      'Like and gift mini-games for the OBS overlay. Pick a game, set the ' +
-      'numbers, then copy its widget URL into an OBS browser source at ' +
-      '1920x1080.';
-    root.appendChild(lede);
+      'Interactive Like Race & 2D-physics Gift Drop mini-games for OBS. Settings sync live ' +
+      'through the local bridge straight into your OBS browser source.';
+    root.append(title, lede);
 
-    // (a) config: active game + the two numbers the games read
-    const configBox = document.createElement('div');
-    configBox.className = 'games-config';
+    // -- Config card -------------------------------------------------------
+    const cfgCard = document.createElement('div');
+    cfgCard.className = 'games-card games-config';
+    cfgCard.innerHTML = '<div class="games-section-title">GAME SETTINGS (LIVE-SYNCED TO OBS)</div>';
 
     const gameRow = document.createElement('div');
     gameRow.className = 'games-row';
@@ -151,20 +105,14 @@ registerTool('games', {
     gameLabel.className = 'games-label';
     gameLabel.textContent = 'active game';
     const gameSelect = document.createElement('select');
-    gameSelect.setAttribute('aria-label', 'active game');
-    for (const [value, text] of [
-      ['none', 'none'],
-      ['likerace', 'like race'],
-      ['giftdrop', 'gift drop'],
-    ]) {
-      const option = document.createElement('option');
-      option.value = value;
-      option.textContent = text;
-      gameSelect.appendChild(option);
+    for (const [value, text] of [['none', 'none'], ['likerace', 'Like Race'], ['giftdrop', 'Gift Drop (Physics)']]) {
+      const o = document.createElement('option');
+      o.value = value;
+      o.textContent = text;
+      gameSelect.appendChild(o);
     }
-    gameSelect.value = cfg.game;
-    gameRow.appendChild(gameLabel);
-    gameRow.appendChild(gameSelect);
+    gameSelect.value = s.games.game;
+    gameRow.append(gameLabel, gameSelect);
 
     const goalRow = document.createElement('div');
     goalRow.className = 'games-row';
@@ -174,11 +122,8 @@ registerTool('games', {
     const goalInput = document.createElement('input');
     goalInput.type = 'number';
     goalInput.min = '1';
-    goalInput.step = '1';
-    goalInput.value = String(cfg.likeGoal);
-    goalInput.setAttribute('aria-label', 'like race goal in likes');
-    goalRow.appendChild(goalLabel);
-    goalRow.appendChild(goalInput);
+    goalInput.value = String(s.games.likeGoal);
+    goalRow.append(goalLabel, goalInput);
 
     const boardRow = document.createElement('div');
     boardRow.className = 'games-row';
@@ -189,142 +134,180 @@ registerTool('games', {
     boardInput.type = 'number';
     boardInput.min = '1';
     boardInput.max = String(BOARD_MAX);
-    boardInput.step = '1';
-    boardInput.value = String(cfg.board);
-    boardInput.setAttribute('aria-label', 'gift drop leaderboard size');
-    boardRow.appendChild(boardLabel);
-    boardRow.appendChild(boardInput);
+    boardInput.value = String(s.games.board);
+    boardRow.append(boardLabel, boardInput);
 
-    configBox.appendChild(gameRow);
-    configBox.appendChild(goalRow);
-    configBox.appendChild(boardRow);
-    root.appendChild(configBox);
+    const styleRow = document.createElement('div');
+    styleRow.className = 'games-row';
+    const styleLabel = document.createElement('span');
+    styleLabel.className = 'games-label';
+    styleLabel.textContent = 'OBS canvas';
+    const layoutSel = document.createElement('select');
+    layoutSel.innerHTML =
+      '<option value="horizontal">16:9 Horizontal (1920×1080)</option>' +
+      '<option value="vertical">9:16 Vertical / TikTok (1080×1920)</option>';
+    const themeSel = document.createElement('select');
+    themeSel.innerHTML =
+      '<option value="dark">Dark stream</option>' +
+      '<option value="light">Light stream</option>';
+    styleRow.append(styleLabel, layoutSel, themeSel);
 
-    // (b) test events — same bus path a real event takes
-    // (live/ws.js emits topic 'event'; live.js's injector does the same).
-    const testsBox = document.createElement('div');
-    testsBox.className = 'games-tests';
-    const testsTitle = document.createElement('div');
-    testsTitle.className = 'games-section-title';
-    testsTitle.textContent = 'test events';
-    const testsBtns = document.createElement('div');
-    testsBtns.className = 'games-tests-btns';
-    const likeBtn = document.createElement('button');
-    likeBtn.type = 'button';
-    likeBtn.className = 'games-btn games-fire';
-    likeBtn.textContent = 'Send test like burst (25)';
-    likeBtn.addEventListener('click', () => {
-      busEmit('event', { type: 'like', user: 'tester', count: 25, ts: Date.now() });
-    });
-    const giftBtn = document.createElement('button');
-    giftBtn.type = 'button';
-    giftBtn.className = 'games-btn games-fire';
-    giftBtn.textContent = 'Send test gift (rose x3)';
-    giftBtn.addEventListener('click', () => {
-      busEmit('event', {
-        type: 'gift',
-        user: 'tester',
-        gift: 'rose',
-        diamonds: 1,
-        count: 3,
-        ts: Date.now(),
-      });
-    });
-    testsBtns.appendChild(likeBtn);
-    testsBtns.appendChild(giftBtn);
-    testsBox.appendChild(testsTitle);
-    testsBox.appendChild(testsBtns);
-    root.appendChild(testsBox);
+    const syncNote = document.createElement('div');
+    syncNote.className = 'games-sync-pill';
+    syncNote.textContent = '● Synced via local bridge — OBS picks up changes immediately.';
 
-    // (c) widget links — built by the same parse/build module the route
-    // consumes, so what you copy is exactly what the router will parse.
-    const linksBox = document.createElement('div');
-    linksBox.className = 'games-links';
-    const linksTitle = document.createElement('div');
-    linksTitle.className = 'games-section-title';
-    linksTitle.textContent = 'widget urls';
-    linksBox.appendChild(linksTitle);
+    cfgCard.append(gameRow, goalRow, boardRow, styleRow, syncNote);
+    root.appendChild(cfgCard);
 
-    function linkRow(label, url) {
+    // -- OBS URLs card -----------------------------------------------------
+    const linksCard = document.createElement('div');
+    linksCard.className = 'games-card';
+    linksCard.innerHTML = '<div class="games-section-title">OBS BROWSER SOURCE URLS</div>';
+
+    function makeOriginBase() {
+      const origin = (location.protocol === 'http:' || location.protocol === 'https:')
+        ? location.origin
+        : 'http://127.0.0.1:7777';
+      return origin + '/#/overlay-live';
+    }
+
+    function urlFor(gameId) {
+      return buildWidgetUrl(makeOriginBase(), { game: gameId, layout, theme });
+    }
+
+    function makeLinkRow(label, gameId) {
       const row = document.createElement('div');
       row.className = 'games-link-row';
-      const labelEl = document.createElement('span');
-      labelEl.className = 'games-link-label';
-      labelEl.textContent = label;
+      const lbl = document.createElement('span');
+      lbl.className = 'games-link-label';
+      lbl.textContent = label;
       const input = document.createElement('input');
       input.type = 'text';
       input.readOnly = true;
-      input.value = url;
-      input.setAttribute('aria-label', label + ' widget URL');
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
-      copyBtn.className = 'games-btn';
-      copyBtn.textContent = 'copy';
+      copyBtn.className = 'games-btn primary';
+      copyBtn.textContent = 'Copy URL';
       copyBtn.addEventListener('click', async () => {
         let copied = false;
         try {
           if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(url);
+            await navigator.clipboard.writeText(input.value);
             copied = true;
           }
-        } catch {
-          copied = false;
-        }
-        if (!copied) {
-          // clipboard blocked (permissions): select the field so the
-          // keyboard shortcut finishes the job
-          input.focus();
-          input.select();
-        }
-        copyBtn.textContent = copied ? 'copied!' : 'selected — copy now';
-        setTimeout(() => { copyBtn.textContent = 'copy'; }, 1500);
+        } catch { copied = false; }
+        if (!copied) { input.focus(); input.select(); }
+        copyBtn.textContent = copied ? 'copied!' : 'selected';
+        setTimeout(() => { copyBtn.textContent = 'Copy URL'; }, 1500);
       });
-      row.appendChild(labelEl);
-      row.appendChild(input);
-      row.appendChild(copyBtn);
-      linksBox.appendChild(row);
+      const prevBtn = document.createElement('button');
+      prevBtn.type = 'button';
+      prevBtn.className = 'games-btn';
+      prevBtn.textContent = 'Preview';
+      prevBtn.addEventListener('click', () => {
+        previewGame = gameId;
+        mountPreview();
+      });
+      row.append(lbl, input, copyBtn, prevBtn);
+      linksCard.appendChild(row);
+      return input;
     }
 
-    linkRow('like race', buildWidgetUrl(OVERLAY_BASE, { game: 'likerace' }));
-    linkRow('gift drop', buildWidgetUrl(OVERLAY_BASE, { game: 'giftdrop' }));
-    root.appendChild(linksBox);
+    const raceUrlIn = makeLinkRow('Like Race', 'likerace');
+    const dropUrlIn = makeLinkRow('Gift Drop', 'giftdrop');
+    root.appendChild(linksCard);
 
-    // (d) the honest note: the widget cannot see this page's storage
-    const note = document.createElement('p');
-    note.className = 'games-note';
-    note.textContent =
-      'OBS\u2019s embedded browser cannot read this page\u2019s localStorage, ' +
-      'so the widget falls back to goal 1000 / board 10 defaults unless ' +
-      'opened in the same browser as this panel.';
-    root.appendChild(note);
+    // -- Live Preview + Test Buttons card ----------------------------------
+    const testCard = document.createElement('div');
+    testCard.className = 'games-card';
+    testCard.innerHTML = '<div class="games-section-title">LIVE REHEARSAL PREVIEW (FIRES HERE + IN OBS)</div>';
 
-    // -- persistence --------------------------------------------------------
+    const btns = document.createElement('div');
+    btns.className = 'games-tests-btns';
+
+    const likeBtn = document.createElement('button');
+    likeBtn.type = 'button';
+    likeBtn.className = 'games-btn games-fire';
+    likeBtn.textContent = '♥ Send Like Burst (+100)';
+    likeBtn.addEventListener('click', () => {
+      injectEvent({ type: 'like', user: 'tester', count: 100 });
+    });
+
+    const roseBtn = document.createElement('button');
+    roseBtn.type = 'button';
+    roseBtn.className = 'games-btn games-fire';
+    roseBtn.textContent = '🌹 Drop Rose (10)';
+    roseBtn.addEventListener('click', () => {
+      injectEvent({ type: 'gift', user: 'alice', gift: 'rose', diamonds: 10, count: 10 });
+    });
+
+    const lionBtn = document.createElement('button');
+    lionBtn.type = 'button';
+    lionBtn.className = 'games-btn games-fire';
+    lionBtn.textContent = '🦁 Drop Big Lion (500)';
+    lionBtn.addEventListener('click', () => {
+      injectEvent({ type: 'gift', user: 'whale_' + Math.floor(10 + Math.random() * 89), gift: 'lion', diamonds: 500, count: 1 });
+    });
+
+    btns.append(likeBtn, roseBtn, lionBtn);
+
+    const previewShell = document.createElement('div');
+    previewShell.className = 'games-preview-shell';
+
+    testCard.append(btns, previewShell);
+    root.appendChild(testCard);
+    el.appendChild(root);
+
+    function refreshUrls() {
+      raceUrlIn.value = urlFor('likerace');
+      dropUrlIn.value = urlFor('giftdrop');
+    }
+
+    function mountPreview() {
+      previewShell.classList.toggle('vertical', layout === 'vertical');
+      previewShell.replaceChildren();
+      const iframe = document.createElement('iframe');
+      iframe.src = urlFor(previewGame);
+      iframe.title = previewGame + ' live preview';
+      previewShell.appendChild(iframe);
+    }
 
     gameSelect.addEventListener('change', () => {
-      cfg.game = gameSelect.value;
-      writeConfig(cfg);
+      setGamesConfig({ game: gameSelect.value });
+      if (gameSelect.value !== 'none') {
+        previewGame = gameSelect.value;
+        mountPreview();
+      }
     });
-
     goalInput.addEventListener('change', () => {
-      const n = Number(goalInput.value);
-      if (Number.isFinite(n) && n > 0) {
-        cfg.likeGoal = Math.floor(n);
-        writeConfig(cfg);
-      } else {
-        goalInput.value = String(cfg.likeGoal); // ignore junk input
-      }
+      const cfg = setGamesConfig({ likeGoal: goalInput.value });
+      goalInput.value = String(cfg.likeGoal);
     });
-
     boardInput.addEventListener('change', () => {
-      const n = Number(boardInput.value);
-      if (Number.isFinite(n) && n > 0) {
-        cfg.board = Math.min(BOARD_MAX, Math.floor(n));
-        writeConfig(cfg);
-      } else {
-        boardInput.value = String(cfg.board); // ignore junk input
+      const cfg = setGamesConfig({ board: boardInput.value });
+      boardInput.value = String(cfg.board);
+    });
+    layoutSel.addEventListener('change', () => {
+      layout = layoutSel.value;
+      refreshUrls();
+      mountPreview();
+    });
+    themeSel.addEventListener('change', () => {
+      theme = themeSel.value;
+      refreshUrls();
+      mountPreview();
+    });
+
+    const off = busOn('session:updated', ({ kind } = {}) => {
+      if (!root.isConnected) { off(); return; }
+      if (kind === 'state' || kind === 'games') {
+        if (document.activeElement !== goalInput) goalInput.value = String(s.games.likeGoal);
+        if (document.activeElement !== boardInput) boardInput.value = String(s.games.board);
+        if (document.activeElement !== gameSelect) gameSelect.value = s.games.game;
       }
     });
 
-    el.appendChild(root);
+    refreshUrls();
+    mountPreview();
   },
 });

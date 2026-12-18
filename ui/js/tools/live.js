@@ -1,50 +1,57 @@
 // BACKSTAGE — Live Panel tool (route #/live).
 //
-// The operator's one screen while live: bridge status, session counters
-// (diamonds / likes / follows / shares / comments), the diamond goal bar,
-// latest follower + top gifter, the raw event feed and the OBS overlay
-// URL to copy into a browser source. All data flows in as bus events
-// from live/ws.js; this file only renders. Scoped styles arrive via a
-// <style> element from this module — app.css is never touched.
+// Powered by live/session.js so counters, feed history, and rules keep running
+// even when you flip over to Overlay, Games, or Brand mid-stream.
 
 import { registerTool, emitStatus } from '../main.js';
 import { get as getBrand } from '../store/brand.js';
-import { on as busOn, emit as busEmit } from '../core/bus.js';
-import { startBridge, onEvent, sendAction, status as bridgeStatus } from '../live/ws.js';
-import { newRule, match, apply, applyRules } from '../live/rules.js';
-import { makeSounds, SOUND_IDS } from '../live/sounds.js';
-import { makeTts } from '../live/tts.js';
-
-const GOAL_KEY = 'backstage.goal';
-const RULES_KEY = 'backstage.rules';
-const GOAL_DEFAULT = 5000;
-const OVERLAY_URL = 'http://127.0.0.1:7777/#/overlay-live';
-const FEED_LIMIT = 60;
-const ACTION_LOG_LIMIT = 20;
-
-// WebAudio + speech executors are module-level singletons: repeated mounts
-// reuse them (sounds.js itself only attaches its one-time click listener
-// once per makeSounds call, so this matters).
-let sounds = null;
-let tts = null;
-
-// -- helpers ----------------------------------------------------------------
+import { on as busOn } from '../core/bus.js';
+import { buildWidgetUrl } from '../core/widget-url.js';
+import { newRule } from '../live/rules.js';
+import {
+  initSession,
+  getState,
+  getSounds,
+  getBridgeStatus,
+  setGoalTarget,
+  addRule,
+  toggleRule,
+  deleteRule,
+  testRule,
+  injectEvent,
+  featureComment,
+  clearFeatured,
+  stopAllAudio,
+  resetCounters,
+  switchBridgeSource,
+  controlObs,
+  switchObsScene,
+  ruleSummary,
+} from '../live/session.js';
 
 function ensureStyles() {
   if (document.getElementById('live-tool-css')) return;
   const style = document.createElement('style');
   style.id = 'live-tool-css';
   style.textContent = `
-.live-panel { max-width: 860px; }
+.live-panel { max-width: 1040px; }
+.live-head-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap; margin-bottom: 10px;
+}
+.live-head-row .panel-title { margin: 0; }
+.live-head-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+.live-panic-btn {
+  background: rgba(230, 57, 70, 0.16); border: 1px solid rgba(230, 57, 70, 0.65);
+  color: #ff949c; border-radius: 7px; padding: 6px 14px; font: inherit;
+  font-size: 12.5px; font-weight: 700; cursor: pointer;
+}
+.live-panic-btn:hover { background: var(--accent); color: #fff; }
 
 .live-status-line {
-  display: flex; align-items: center; gap: 10px;
-  margin: -4px 0 18px; font-size: 13px; color: var(--muted);
-}
-
-.live-proto-note {
-  margin: -10px 0 18px; font-size: 12px; color: var(--muted);
-  opacity: .8; line-height: 1.5;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 0 0 14px; font-size: 13px; color: var(--muted);
 }
 .live-status-state { color: var(--text); font-weight: 600; }
 .live-badge {
@@ -52,52 +59,71 @@ function ensureStyles() {
   font-size: 11px; color: var(--warn);
   border: 1px solid rgba(224, 179, 65, 0.5);
 }
+.live-badge.ok { color: var(--ok); border-color: rgba(88, 194, 106, 0.5); }
 
-.live-stats { display: flex; gap: 12px; flex-wrap: wrap; margin: 0 0 18px; }
+.live-card {
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 10px; padding: 14px 16px; margin: 0 0 16px;
+}
+.live-section-title {
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.11em;
+  text-transform: uppercase; color: var(--muted); margin: 0 0 10px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.live-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.live-input, .live-select {
+  background: var(--bg); border: 1px solid var(--border);
+  color: var(--text); border-radius: 6px; padding: 6px 9px;
+  font: inherit; font-size: 12.5px;
+}
+.live-input:focus, .live-select:focus { outline: none; border-color: var(--accent); }
+.live-btn {
+  background: var(--panel-2); border: 1px solid var(--border);
+  color: var(--text); border-radius: 6px; padding: 6px 13px;
+  font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap;
+}
+.live-btn:hover { border-color: var(--accent); color: #fff; background: var(--accent-dim); }
+.live-btn.primary { border-color: var(--accent); background: var(--accent-dim); color: #fff; font-weight: 600; }
+.live-btn.warn { border-color: var(--warn); color: var(--warn); font-weight: 700; }
+.live-btn.active { border-color: var(--ok); color: var(--ok); background: rgba(88, 194, 106, 0.12); font-weight: 600; }
+.live-err { color: #ff8a93; font-size: 12px; margin-top: 8px; line-height: 1.45; }
+.live-muted { color: var(--muted); font-size: 12px; }
+
+.live-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin: 0 0 16px; }
 .live-stat {
-  flex: 1; min-width: 110px; background: var(--panel);
-  border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px;
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 10px; padding: 10px 14px;
 }
-.live-stat .k {
-  font-size: 10.5px; letter-spacing: 0.09em;
-  text-transform: uppercase; color: var(--muted);
-}
-.live-stat .v {
-  font-size: 22px; font-weight: 700; color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
+.live-stat .k { font-size: 10.5px; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); }
+.live-stat .v { font-size: 22px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
 
-.live-goal { margin: 0 0 18px; }
-.live-goal-head {
-  display: flex; align-items: center; gap: 10px;
-  margin-bottom: 8px; font-size: 13px; color: var(--muted);
-}
-.live-goal-head input {
-  width: 90px; background: var(--bg); border: 1px solid var(--border);
-  color: var(--text); border-radius: 6px; padding: 4px 8px; font: inherit;
-}
+.live-goal-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+.live-goal-head input { width: 96px; }
 .live-goal-track {
-  height: 16px; background: var(--panel-2);
-  border: 1px solid var(--border); border-radius: 999px; overflow: hidden;
+  height: 16px; background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 999px; overflow: hidden;
 }
-.live-goal-fill {
-  height: 100%; width: 0%; border-radius: 999px;
-  transition: width 0.35s ease;
-}
+.live-goal-fill { height: 100%; width: 0%; border-radius: 999px; transition: width 0.35s ease; }
 
 .live-highlights {
-  display: flex; flex-wrap: wrap; gap: 6px 18px;
-  margin: 0 0 18px; font-size: 13px; color: var(--muted);
+  display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center;
+  margin-top: 10px; font-size: 13px; color: var(--muted);
 }
 .live-highlights b { color: var(--text); font-weight: 600; }
 
-.live-feed { margin: 0 0 18px; }
-.live-feed-title {
-  font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase;
-  color: var(--muted); margin-bottom: 8px;
+.live-featured-bar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 10px; padding: 8px 10px; border-radius: 8px;
+  background: rgba(230, 57, 70, 0.1); border: 1px solid rgba(230, 57, 70, 0.35);
+  font-size: 12.5px;
 }
+.live-featured-bar .text { flex: 1; min-width: 180px; color: var(--text); }
+
+.live-2col { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 960px) { .live-2col { grid-template-columns: 1fr; } }
+
 .live-feed-list {
-  height: 300px; overflow-y: auto; background: var(--panel);
+  height: 290px; overflow-y: auto; background: var(--bg);
   border: 1px solid var(--border); border-radius: 8px;
   padding: 6px 10px; font-size: 12.5px; line-height: 1.75;
 }
@@ -107,148 +133,83 @@ function ensureStyles() {
 .live-feature-btn {
   flex: none; background: var(--panel-2); border: 1px solid var(--border);
   color: var(--muted); border-radius: 5px; padding: 0 7px; cursor: pointer;
-  font-size: 12px; line-height: 1.7;
+  font-size: 12px; line-height: 1.65;
 }
-.live-feature-btn:hover { color: var(--text); }
-.live-feature-btn.live-feature-err { color: var(--warn); border-color: var(--warn); }
+.live-feature-btn:hover { color: #ffd166; border-color: #ffd166; }
 .ev-gift    { color: #ffd166; }
 .ev-comment { color: #e8e8e8; }
-.ev-social  { color: #7dd87d; } /* follow + share + subscribe */
+.ev-social  { color: #7dd87d; }
 .ev-like    { color: #f497b6; }
 .ev-system  { color: #888; }
 
-.live-overlay-row { display: flex; gap: 10px; align-items: center; }
-.live-overlay-row input {
-  flex: 1; background: var(--bg); border: 1px solid var(--border);
-  color: var(--muted); border-radius: 6px; padding: 6px 10px;
-  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px;
+.live-soundboard-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px;
 }
-.live-copy-btn {
-  background: var(--panel-2); border: 1px solid var(--border);
-  color: var(--text); border-radius: 6px; padding: 6px 16px;
-  font: inherit; cursor: pointer;
+.live-pad {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start;
+  gap: 2px; background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 8px; padding: 10px 10px 8px; color: var(--text);
+  cursor: pointer; font: inherit; text-align: left;
 }
-.live-copy-btn:hover { border-color: var(--accent); color: #fff; }
+.live-pad:hover { border-color: var(--accent); background: var(--accent-dim); }
+.live-pad-name { font-size: 12.5px; font-weight: 700; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-pad-key { font-size: 10px; color: var(--muted); }
+.live-pad-del {
+  position: absolute; top: 4px; right: 4px; background: none; border: none;
+  color: var(--muted); font-size: 11px; cursor: pointer; padding: 1px 4px; border-radius: 4px;
+}
+.live-pad-del:hover { color: var(--accent); background: var(--bg); }
+.live-dropzone {
+  margin-top: 10px; border: 1px dashed var(--border); border-radius: 8px;
+  padding: 10px 12px; font-size: 12px; color: var(--muted);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.live-dropzone.over { border-color: var(--accent); background: var(--accent-dim); color: #fff; }
 
-/* rules section + injector + action log (Phase 3) */
-.live-rules { margin: 0 0 18px; }
-.live-rules-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
-.live-rules-empty { color: var(--muted); font-size: 12.5px; padding: 4px 2px; }
-.live-rule-row {
-  display: flex; align-items: center; gap: 10px;
-  background: var(--panel); border: 1px solid var(--border);
-  border-radius: 8px; padding: 6px 10px; font-size: 13px;
-}
-.live-rule-summary { flex: 1; color: var(--text); overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; }
+.live-obs-scenes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
 .live-alert-banner {
-  font-size: 26px; font-weight: 800; letter-spacing: 0.02em;
-  text-align: center; padding: 14px 10px; margin-bottom: 10px;
-  background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+  font-size: 22px; font-weight: 800; letter-spacing: 0.02em;
+  text-align: center; padding: 12px 10px; margin-bottom: 10px;
+  background: var(--bg); border: 1px solid var(--accent); border-radius: 8px;
 }
+.live-rules-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.live-rule-row {
+  display: flex; align-items: center; gap: 8px;
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: 7px; padding: 6px 10px; font-size: 12.5px;
+}
+.live-rule-summary { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-rules-form {
-  background: var(--panel); border: 1px solid var(--border);
-  border-radius: 8px; padding: 10px 12px; margin-bottom: 4px;
-  display: flex; flex-direction: column; gap: 8px; font-size: 13px;
-}
-.live-rules-form select, .live-rules-form input {
   background: var(--bg); border: 1px solid var(--border);
-  color: var(--text); border-radius: 6px; padding: 5px 8px; font: inherit;
+  border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
 }
-.live-rules-ctx { display: flex; gap: 8px; flex-wrap: wrap; }
-.live-then-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 .live-then-list { display: flex; flex-direction: column; gap: 6px; }
-.live-then-row { display: flex; align-items: center; gap: 8px; }
-.live-then-row input { flex: 1; min-width: 120px; }
-.live-then-label {
-  font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.09em;
-  color: var(--muted); min-width: 46px;
+.live-then-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.live-then-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); min-width: 46px; }
+
+.live-widget-checks { display: flex; flex-wrap: wrap; gap: 10px 14px; margin-bottom: 10px; font-size: 12.5px; }
+.live-widget-checks label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.live-widget-url {
+  flex: 1; min-width: 220px; font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 12px; color: var(--muted);
 }
-.live-then-rm { padding: 4px 10px; }
-.live-save-btn { align-self: flex-start; font-weight: 700; }
-.live-injector { margin: 0 0 18px; }
-.live-injector-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.live-injector-controls select, .live-injector-controls input {
-  background: var(--bg); border: 1px solid var(--border);
-  color: var(--text); border-radius: 6px; padding: 5px 8px; font: inherit;
-  font-size: 12.5px;
+.live-preview-shell {
+  margin-top: 10px; border: 1px solid var(--border); border-radius: 8px;
+  overflow: hidden; background: radial-gradient(circle at 30% 30%, #262936, #101116);
+  position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 360px;
 }
-.live-injector-controls input { width: 130px; }
-.live-fire-btn {
-  background: var(--panel-2); border: 1px solid var(--warn);
-  color: var(--text); border-radius: 6px; padding: 6px 16px;
-  font: inherit; cursor: pointer; font-weight: 700;
+.live-preview-shell.vertical {
+  aspect-ratio: 9 / 16; max-width: 240px; max-height: 426px; margin-left: auto; margin-right: auto;
 }
-.live-actionlog { margin: 0 0 18px; }
-.live-actionlog-list { height: 150px; }
-.live-actionlog-list > div { color: var(--text); }
+.live-preview-shell iframe {
+  width: 100%; height: 100%; border: 0; display: block; background: transparent;
+}
+.live-actionlog-list { height: 140px; }
 `;
   document.head.appendChild(style);
 }
 
-function readGoal() {
-  const n = Number(localStorage.getItem(GOAL_KEY));
-  return Number.isFinite(n) && n > 0 ? n : GOAL_DEFAULT;
-}
-
-function writeGoal(n) {
-  try {
-    localStorage.setItem(GOAL_KEY, String(n));
-  } catch {
-    // storage blocked (private mode etc.) — the in-memory target still works
-  }
-}
-
-// Rules persist as a JSON array under RULES_KEY. Saved rules are
-// re-sanitized on load so a hand-edited / stale entry can never break the
-// engine (same defensive style as store/brand.js).
-function sanitizeRule(raw) {
-  const base = newRule();
-  return {
-    id: typeof raw.id === 'string' && raw.id !== '' ? raw.id : base.id,
-    enabled: raw.enabled === false ? false : true,
-    when: raw.when && typeof raw.when === 'object' ? { ...raw.when } : base.when,
-    then: Array.isArray(raw.then)
-      ? raw.then.filter((a) => a && typeof a === 'object' && typeof a.do === 'string')
-      : [],
-    cooldown: Number.isFinite(Number(raw.cooldown)) ? Number(raw.cooldown) : base.cooldown,
-    lastFired: Number.isFinite(Number(raw.lastFired)) ? Number(raw.lastFired) : 0,
-  };
-}
-
-function readRules() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(RULES_KEY) || '[]');
-    if (!Array.isArray(raw)) return [];
-    return raw.filter((r) => r && typeof r === 'object').map(sanitizeRule);
-  } catch {
-    return []; // junk in storage — start clean rather than crash the panel
-  }
-}
-
-function writeRules(rules) {
-  try {
-    localStorage.setItem(RULES_KEY, JSON.stringify(rules));
-  } catch {
-    // storage blocked — rules keep working for this session in memory
-  }
-}
-
-function statusText(st) {
-  if (!st) return 'bridge: checking...';
-  return 'bridge: ' + st.state + (st.source ? ' (' + st.source + ')' : '');
-}
-
-function statusCls(st) {
-  if (!st) return '';
-  if (st.state === 'live') return 'ok';
-  if (st.state === 'retrying') return 'warn';
-  return 'err'; // offline or unknown
-}
-
-// 'user did thing' per event type. Gift lines read 'rose x3 (3 diamonds)'
-// because the bridge's diamonds field is already the streak total
-// (diamondCount * repeatCount — see bridge/src/normalize.js).
 function feedLine(ev) {
   switch (ev.type) {
     case 'gift':      return ev.user + ' sent ' + ev.gift + ' x' + ev.count + ' (' + ev.diamonds + ' diamonds)';
@@ -271,6 +232,18 @@ function feedClass(type) {
   return '';
 }
 
+function statusText(st) {
+  if (!st) return 'bridge: checking...';
+  return 'bridge: ' + st.state + (st.source ? ' (' + st.source + ')' : '');
+}
+
+function statusCls(st) {
+  if (!st) return '';
+  if (st.state === 'live') return 'ok';
+  if (st.state === 'retrying') return 'warn';
+  return 'err';
+}
+
 function statCard(key, label) {
   const card = document.createElement('div');
   card.className = 'live-stat';
@@ -281,418 +254,638 @@ function statCard(key, label) {
   v.className = 'v';
   v.id = 'live-stat-' + key;
   v.textContent = '0';
-  card.appendChild(k);
-  card.appendChild(v);
+  card.append(k, v);
   return { card, v };
 }
 
-// -- the tool ---------------------------------------------------------------
+async function copyText(text, inputEl, btnEl) {
+  let copied = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    }
+  } catch {
+    copied = false;
+  }
+  if (!copied && inputEl) {
+    inputEl.focus();
+    inputEl.select();
+  }
+  const orig = btnEl.textContent;
+  btnEl.textContent = copied ? 'copied!' : 'selected — copy now';
+  setTimeout(() => { btnEl.textContent = orig; }, 1500);
+}
 
 registerTool('live', {
   title: 'Live Panel',
   group: 'LIVE',
   mount(el) {
     ensureStyles();
-    startBridge(); // idempotent — safe on every mount
+    initSession();
 
-    const brand = getBrand();
-    const accent = brand.accent || '#e63946';
+    const s = getState();
+    const sounds = getSounds();
 
     const root = document.createElement('div');
     root.className = 'live-panel';
 
+    // -- Header + Panic Mute + Reset Counters ------------------------------
+    const headRow = document.createElement('div');
+    headRow.className = 'live-head-row';
     const title = document.createElement('h1');
     title.className = 'panel-title';
     title.textContent = 'Live Panel';
-    root.appendChild(title);
+    const headActions = document.createElement('div');
+    headActions.className = 'live-head-actions';
 
-    // (a) bridge status line (the footer pill updates via emitStatus too)
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'live-btn';
+    resetBtn.textContent = 'Reset counters';
+    resetBtn.addEventListener('click', () => resetCounters());
+
+    const panicBtn = document.createElement('button');
+    panicBtn.type = 'button';
+    panicBtn.className = 'live-panic-btn';
+    panicBtn.textContent = '■ STOP ALL AUDIO';
+    panicBtn.title = 'Stop all playing & queued sounds + TTS immediately';
+    panicBtn.addEventListener('click', () => {
+      stopAllAudio();
+      emitStatus('all audio stopped', 'warn');
+    });
+
+    headActions.append(resetBtn, panicBtn);
+    headRow.append(title, headActions);
+    root.appendChild(headRow);
+
+    // -- Status line -------------------------------------------------------
     const statusLine = document.createElement('div');
     statusLine.className = 'live-status-line';
     const stateEl = document.createElement('span');
     stateEl.className = 'live-status-state';
     const badge = document.createElement('span');
     badge.className = 'live-badge';
-    badge.textContent = 'mock source';
-    badge.style.display = 'none';
-    statusLine.appendChild(stateEl);
-    statusLine.appendChild(badge);
+    const obsBadge = document.createElement('span');
+    obsBadge.className = 'live-badge';
+    statusLine.append(stateEl, badge, obsBadge);
     root.appendChild(statusLine);
 
-    // honest footnote: what a live-mode connect failure actually means
-    const protoNote = document.createElement('p');
-    protoNote.className = 'live-proto-note';
-    protoNote.textContent = 'TikTok LIVE is an unofficial community protocol, not a published API. It breaks sometimes. When it does, bridge/src/tiktok.js is the one file that changes.';
-    root.appendChild(protoNote);
+    // -- Stream & OBS Connection Bar ---------------------------------------
+    const connCard = document.createElement('div');
+    connCard.className = 'live-card';
+    const connTitle = document.createElement('div');
+    connTitle.className = 'live-section-title';
+    connTitle.textContent = 'STREAM SOURCE & OBS CONNECTION';
+    connCard.appendChild(connTitle);
 
-    // (b) stat counters
-    const stats = document.createElement('div');
-    stats.className = 'live-stats';
+    const srcRow = document.createElement('div');
+    srcRow.className = 'live-row';
+    const handleIn = document.createElement('input');
+    handleIn.className = 'live-input';
+    handleIn.placeholder = '@tiktok_handle';
+    handleIn.value = s.meta.handle || '';
+    handleIn.style.width = '160px';
+    const keyIn = document.createElement('input');
+    keyIn.className = 'live-input';
+    keyIn.type = 'password';
+    keyIn.placeholder = s.meta.hasKey ? 'EulerStream key (saved)' : 'EulerStream key (optional)';
+    keyIn.style.width = '200px';
+    const saveConfLbl = document.createElement('label');
+    saveConfLbl.className = 'live-muted';
+    saveConfLbl.style.cssText = 'display:inline-flex;align-items:center;gap:4px;cursor:pointer';
+    const saveConfCb = document.createElement('input');
+    saveConfCb.type = 'checkbox';
+    saveConfCb.checked = true;
+    saveConfLbl.append(saveConfCb, document.createTextNode('remember'));
+
+    const goLiveBtn = document.createElement('button');
+    goLiveBtn.type = 'button';
+    goLiveBtn.className = 'live-btn primary';
+    goLiveBtn.textContent = 'Connect TikTok LIVE';
+
+    const mockBtn = document.createElement('button');
+    mockBtn.type = 'button';
+    mockBtn.className = 'live-btn';
+    mockBtn.textContent = 'Mock Mode';
+
+    const idleBtn = document.createElement('button');
+    idleBtn.type = 'button';
+    idleBtn.className = 'live-btn';
+    idleBtn.textContent = 'Stop source';
+
+    srcRow.append(handleIn, keyIn, goLiveBtn, mockBtn, idleBtn, saveConfLbl);
+    connCard.appendChild(srcRow);
+
+    const connErr = document.createElement('div');
+    connErr.className = 'live-err';
+    connErr.style.display = 'none';
+    connCard.appendChild(connErr);
+
+    // OBS row
+    const obsRow = document.createElement('div');
+    obsRow.className = 'live-row';
+    obsRow.style.marginTop = '10px';
+    const obsAddrIn = document.createElement('input');
+    obsAddrIn.className = 'live-input';
+    obsAddrIn.placeholder = '127.0.0.1:4455';
+    obsAddrIn.value = (s.obs.host || '127.0.0.1') + ':' + (s.obs.port || 4455);
+    obsAddrIn.style.width = '155px';
+    const obsPassIn = document.createElement('input');
+    obsPassIn.className = 'live-input';
+    obsPassIn.type = 'password';
+    obsPassIn.placeholder = 'OBS WebSocket password';
+    obsPassIn.style.width = '185px';
+    const obsConnBtn = document.createElement('button');
+    obsConnBtn.type = 'button';
+    obsConnBtn.className = 'live-btn';
+    obsConnBtn.textContent = 'Connect OBS';
+    const obsRefreshBtn = document.createElement('button');
+    obsRefreshBtn.type = 'button';
+    obsRefreshBtn.className = 'live-btn';
+    obsRefreshBtn.textContent = 'Refresh scenes';
+    const obsDiscBtn = document.createElement('button');
+    obsDiscBtn.type = 'button';
+    obsDiscBtn.className = 'live-btn';
+    obsDiscBtn.textContent = 'Disconnect OBS';
+    obsRow.append(obsAddrIn, obsPassIn, obsConnBtn, obsRefreshBtn, obsDiscBtn);
+    connCard.appendChild(obsRow);
+
+    const obsScenesBox = document.createElement('div');
+    obsScenesBox.className = 'live-obs-scenes';
+    connCard.appendChild(obsScenesBox);
+
+    root.appendChild(connCard);
+
+    goLiveBtn.addEventListener('click', async () => {
+      goLiveBtn.disabled = true;
+      goLiveBtn.textContent = 'Connecting...';
+      const res = await switchBridgeSource({
+        mode: 'tiktok',
+        handle: handleIn.value,
+        key: keyIn.value || undefined,
+        saveConf: saveConfCb.checked,
+      });
+      goLiveBtn.disabled = false;
+      goLiveBtn.textContent = 'Connect TikTok LIVE';
+      if (!res.ok) {
+        connErr.textContent = res.error || 'Could not connect';
+        connErr.style.display = '';
+      } else {
+        connErr.style.display = 'none';
+        emitStatus('connected to @' + handleIn.value.replace(/^@/, ''), 'ok');
+      }
+    });
+
+    mockBtn.addEventListener('click', async () => {
+      connErr.style.display = 'none';
+      await switchBridgeSource({ mode: 'mock', saveConf: saveConfCb.checked });
+      emitStatus('mock mode running', 'ok');
+    });
+
+    idleBtn.addEventListener('click', async () => {
+      connErr.style.display = 'none';
+      await switchBridgeSource({ mode: 'idle', saveConf: saveConfCb.checked });
+      emitStatus('event source stopped', 'warn');
+    });
+
+    obsConnBtn.addEventListener('click', async () => {
+      const raw = obsAddrIn.value.trim() || '127.0.0.1:4455';
+      const idx = raw.lastIndexOf(':');
+      const host = idx === -1 ? '127.0.0.1' : raw.slice(0, idx) || '127.0.0.1';
+      const port = Number(idx === -1 ? raw : raw.slice(idx + 1)) || 4455;
+      obsConnBtn.disabled = true;
+      obsConnBtn.textContent = 'Connecting...';
+      await controlObs({ action: 'connect', host, port, password: obsPassIn.value, saveConf: saveConfCb.checked });
+      obsConnBtn.disabled = false;
+      obsConnBtn.textContent = 'Connect OBS';
+    });
+
+    obsRefreshBtn.addEventListener('click', () => controlObs({ action: 'refresh' }));
+    obsDiscBtn.addEventListener('click', () => controlObs({ action: 'disconnect' }));
+
+    // -- Stat Counters -----------------------------------------------------
+    const statsGrid = document.createElement('div');
+    statsGrid.className = 'live-stats';
     const diamonds = statCard('diamonds', 'diamonds');
     const likes = statCard('likes', 'likes');
     const follows = statCard('follows', 'follows');
     const shares = statCard('shares', 'shares');
     const comments = statCard('comments', 'comments');
-    for (const c of [diamonds, likes, follows, shares, comments]) stats.appendChild(c.card);
-    root.appendChild(stats);
+    for (const c of [diamonds, likes, follows, shares, comments]) statsGrid.appendChild(c.card);
+    root.appendChild(statsGrid);
 
-    // (c) goal bar — target persisted in localStorage, fill in brand accent
-    let target = readGoal();
-    let diamondsSum = 0;
-    const goal = document.createElement('div');
-    goal.className = 'live-goal';
+    // -- Goal Bar + Highlights + Featured Banner ---------------------------
+    const goalCard = document.createElement('div');
+    goalCard.className = 'live-card';
     const goalHead = document.createElement('div');
     goalHead.className = 'live-goal-head';
     const goalText = document.createElement('span');
     const goalInput = document.createElement('input');
+    goalInput.className = 'live-input';
     goalInput.type = 'number';
     goalInput.min = '1';
     goalInput.step = '1';
-    goalInput.value = String(target);
+    goalInput.value = String(s.goalTarget);
     goalInput.setAttribute('aria-label', 'goal target in diamonds');
-    goalHead.appendChild(goalText);
-    goalHead.appendChild(goalInput);
+    goalHead.append(goalText, goalInput);
+
     const track = document.createElement('div');
     track.className = 'live-goal-track';
     const fill = document.createElement('div');
     fill.className = 'live-goal-fill';
-    fill.style.background = accent; // brand accent, inline style
     track.appendChild(fill);
-    goal.appendChild(goalHead);
-    goal.appendChild(track);
-    root.appendChild(goal);
 
-    // (e) header line: latest follower + top gifter (max diamonds by user)
     const highlights = document.createElement('div');
     highlights.className = 'live-highlights';
-    const followerLabel = document.createElement('span');
-    followerLabel.textContent = 'Latest follower:';
     const followerEl = document.createElement('b');
-    followerEl.textContent = '—';
-    const topLabel = document.createElement('span');
-    topLabel.textContent = 'Top gifter:';
     const topEl = document.createElement('b');
-    topEl.textContent = '—';
-    highlights.appendChild(followerLabel);
-    highlights.appendChild(followerEl);
-    highlights.appendChild(topLabel);
-    highlights.appendChild(topEl);
-    root.appendChild(highlights);
+    highlights.append(
+      document.createTextNode('Latest follower: '), followerEl,
+      document.createTextNode('Top gifter: '), topEl,
+    );
 
-    // (d) live feed — last 60 events, newest on top
-    const feed = document.createElement('div');
-    feed.className = 'live-feed';
+    const featuredBar = document.createElement('div');
+    featuredBar.className = 'live-featured-bar';
+    featuredBar.style.display = 'none';
+    const featuredTxt = document.createElement('span');
+    featuredTxt.className = 'text';
+    const clearFeatBtn = document.createElement('button');
+    clearFeatBtn.type = 'button';
+    clearFeatBtn.className = 'live-btn';
+    clearFeatBtn.textContent = 'Hide from overlay';
+    clearFeatBtn.addEventListener('click', () => clearFeatured().catch(() => {}));
+    featuredBar.append(featuredTxt, clearFeatBtn);
+
+    goalCard.append(goalHead, track, highlights, featuredBar);
+    root.appendChild(goalCard);
+
+    goalInput.addEventListener('change', () => {
+      const target = setGoalTarget(goalInput.value);
+      goalInput.value = String(target);
+    });
+
+    // -- Two-column middle: Live Feed (left) + Soundboard (right) ----------
+    const mid = document.createElement('div');
+    mid.className = 'live-2col';
+
+    // Feed card
+    const feedCard = document.createElement('div');
+    feedCard.className = 'live-card';
     const feedTitle = document.createElement('div');
-    feedTitle.className = 'live-feed-title';
-    feedTitle.textContent = 'live feed';
+    feedTitle.className = 'live-section-title';
+    feedTitle.textContent = 'LIVE FEED (STAR ANY COMMENT TO SPOTLIGHT ON STREAM)';
     const feedList = document.createElement('div');
     feedList.className = 'live-feed-list';
-    feed.appendChild(feedTitle);
-    feed.appendChild(feedList);
-    root.appendChild(feed);
+    feedCard.append(feedTitle, feedList);
 
-    // (g) RULES — gift-trigger event rules (Phase 3). The engine is
-    // pure (live/rules.js); this section owns the editor, persistence
-    // (localStorage 'backstage.rules') and execution.
-    let rules = readRules();
-    if (!sounds) sounds = makeSounds(); // module-level singletons, see top
-    if (!tts) tts = makeTts();
+    // Soundboard card
+    const sbCard = document.createElement('div');
+    sbCard.className = 'live-card';
+    const sbTitle = document.createElement('div');
+    sbTitle.className = 'live-section-title';
+    sbTitle.innerHTML = '<span>SOUNDBOARD (KEYS 1–9)</span>';
+    const sbGrid = document.createElement('div');
+    sbGrid.className = 'live-soundboard-grid';
 
-    const rulesBox = document.createElement('div');
-    rulesBox.className = 'live-rules';
+    const dropzone = document.createElement('div');
+    dropzone.className = 'live-dropzone';
+    const dropLabel = document.createElement('span');
+    dropLabel.textContent = 'Drop .mp3 / .wav / .ogg files here';
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = 'audio/*,.mp3,.wav,.ogg,.m4a,.webm';
+    fileInput.multiple = true;
+    fileInput.style.display = 'none';
+    const uploadBtn = document.createElement('button');
+    uploadBtn.type = 'button';
+    uploadBtn.className = 'live-btn';
+    uploadBtn.textContent = '+ Upload sound';
+    uploadBtn.addEventListener('click', () => fileInput.click());
+    dropzone.append(dropLabel, uploadBtn, fileInput);
+
+    async function handleSoundFiles(files) {
+      for (const f of files || []) {
+        try {
+          const added = await sounds.upload(f);
+          emitStatus('uploaded sound: ' + (added ? added.id : f.name), 'ok');
+        } catch (err) {
+          emitStatus('sound upload failed: ' + (err && err.message ? err.message : err), 'err');
+        }
+      }
+      renderSoundboard();
+      renderThenList();
+    }
+    fileInput.addEventListener('change', () => {
+      handleSoundFiles(fileInput.files);
+      fileInput.value = '';
+    });
+    dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('over'); });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('over'));
+    dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('over');
+      handleSoundFiles(e.dataTransfer && e.dataTransfer.files);
+    });
+
+    sbCard.append(sbTitle, sbGrid, dropzone);
+    mid.append(feedCard, sbCard);
+    root.appendChild(mid);
+
+    // -- Rules Engine Card -------------------------------------------------
+    const rulesCard = document.createElement('div');
+    rulesCard.className = 'live-card';
     const rulesTitle = document.createElement('div');
-    rulesTitle.className = 'live-feed-title';
-    rulesTitle.textContent = 'rules';
+    rulesTitle.className = 'live-section-title';
+    rulesTitle.textContent = 'GIFT & EVENT RULES (RUNS CONTINUOUSLY ACROSS TABS)';
     const alertBanner = document.createElement('div');
     alertBanner.id = 'live-alert-banner';
     alertBanner.className = 'live-alert-banner';
-    alertBanner.style.color = accent; // brand accent, inline style
     alertBanner.style.display = 'none';
     const rulesList = document.createElement('div');
     rulesList.className = 'live-rules-list';
-    rulesBox.appendChild(rulesTitle);
-    rulesBox.appendChild(alertBanner);
-    rulesBox.appendChild(rulesList);
 
-    // -- add-rule form -----------------------------------------------------
     const addForm = document.createElement('div');
     addForm.className = 'live-rules-form';
 
+    const formTop = document.createElement('div');
+    formTop.className = 'live-row';
     const whenSelect = document.createElement('select');
+    whenSelect.className = 'live-select';
     whenSelect.setAttribute('aria-label', 'when: event type');
     for (const t of ['gift', 'like', 'follow', 'share', 'subscribe', 'comment', 'system']) {
-      const option = document.createElement('option');
-      option.value = t;
-      option.textContent = t;
-      whenSelect.appendChild(option);
+      const o = document.createElement('option');
+      o.value = t;
+      o.textContent = 'when: ' + t;
+      whenSelect.appendChild(o);
     }
     const nameInput = document.createElement('input');
-    nameInput.type = 'text';
+    nameInput.className = 'live-input';
     nameInput.placeholder = 'gift name (e.g. lion)';
     const gteInput = document.createElement('input');
+    gteInput.className = 'live-input';
     gteInput.type = 'number';
     gteInput.placeholder = 'min diamonds / likes';
+    gteInput.style.width = '150px';
     const commandInput = document.createElement('input');
-    commandInput.type = 'text';
-    commandInput.placeholder = 'comment starts with (e.g. !spin)';
-    const ctxInputs = document.createElement('div');
-    ctxInputs.className = 'live-rules-ctx';
-    ctxInputs.appendChild(nameInput);
-    ctxInputs.appendChild(gteInput);
-    ctxInputs.appendChild(commandInput);
+    commandInput.className = 'live-input';
+    commandInput.placeholder = 'starts with (e.g. !spin)';
     const cooldownInput = document.createElement('input');
+    cooldownInput.className = 'live-input';
     cooldownInput.type = 'number';
     cooldownInput.min = '0';
     cooldownInput.value = '10';
-    cooldownInput.setAttribute('aria-label', 'cooldown seconds');
+    cooldownInput.style.width = '90px';
+    cooldownInput.title = 'Cooldown in seconds';
+    const cdLbl = document.createElement('span');
+    cdLbl.className = 'live-muted';
+    cdLbl.textContent = 'sec cd';
 
-    // then-chain builder: the four action buttons append draft actions;
-    // each draft action gets an inline editor row below.
+    formTop.append(whenSelect, nameInput, gteInput, commandInput, cooldownInput, cdLbl);
+
     const thenBtns = document.createElement('div');
-    thenBtns.className = 'live-then-btns';
+    thenBtns.className = 'live-row';
     const thenList = document.createElement('div');
     thenList.className = 'live-then-list';
     const draftThen = [];
     for (const [label, make] of [
       ['+ sound', () => ({ do: 'sound', id: 'chime' })],
       ['+ tts', () => ({ do: 'tts', text: 'thanks {user}!' })],
-      ['+ alert', () => ({ do: 'alert', text: '{user} sent {gift}!', seconds: 3 })],
-      ['+ obs', () => ({ do: 'obs', scene: 'Wheel Spin' })],
+      ['+ alert (OBS)', () => ({ do: 'alert', text: '{user} sent {gift}!', seconds: 4, confetti: true })],
+      ['+ obs scene', () => ({ do: 'obs', scene: (s.obs.scenes && s.obs.scenes[0]) || 'Main' })],
+      ['+ goal bump', () => ({ do: 'goal', amount: 100 })],
     ]) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'live-copy-btn';
-      btn.textContent = label;
-      btn.addEventListener('click', () => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'live-btn';
+      b.textContent = label;
+      b.addEventListener('click', () => {
         draftThen.push(make());
         renderThenList();
       });
-      thenBtns.appendChild(btn);
+      thenBtns.appendChild(b);
     }
+
+    const saveRow = document.createElement('div');
+    saveRow.className = 'live-row';
     const saveBtn = document.createElement('button');
     saveBtn.type = 'button';
-    saveBtn.className = 'live-copy-btn live-save-btn';
-    saveBtn.textContent = 'save rule';
+    saveBtn.className = 'live-btn primary';
+    saveBtn.textContent = 'Save rule';
+    const ruleErr = document.createElement('span');
+    ruleErr.className = 'live-err';
+    ruleErr.style.marginTop = '0';
+    saveRow.append(saveBtn, ruleErr);
 
-    addForm.appendChild(whenSelect);
-    addForm.appendChild(ctxInputs);
-    addForm.appendChild(cooldownInput);
-    addForm.appendChild(thenBtns);
-    addForm.appendChild(thenList);
-    addForm.appendChild(saveBtn);
-    rulesBox.appendChild(addForm);
-    root.appendChild(rulesBox);
+    addForm.append(formTop, thenBtns, thenList, saveRow);
+    rulesCard.append(rulesTitle, alertBanner, rulesList, addForm);
+    root.appendChild(rulesCard);
 
-    // (h) DEBUG INJECTOR — fire a synthetic event on the bus exactly like
-    // a real one (same topic, same shape) so rules can be tested without a
-    // live stream. For gifts the count field doubles as the diamond value.
-    const injRow = document.createElement('div');
-    injRow.className = 'live-injector';
-    const injTitle = document.createElement('div');
-    injTitle.className = 'live-feed-title';
-    injTitle.textContent = 'debug injector';
+    // -- Visual OBS Widget Builder + Live Preview --------------------------
+    const wbCard = document.createElement('div');
+    wbCard.className = 'live-card';
+    const wbTitle = document.createElement('div');
+    wbTitle.className = 'live-section-title';
+    wbTitle.textContent = 'OBS OVERLAY WIDGET BUILDER & LIVE PREVIEW';
+    wbCard.appendChild(wbTitle);
+
+    const widgetState = {
+      widgets: ['likes', 'follow', 'gift', 'goal', 'featured'],
+      theme: 'dark',
+      layout: 'horizontal',
+      safezone: false,
+    };
+
+    const checksRow = document.createElement('div');
+    checksRow.className = 'live-widget-checks';
+    const WIDGET_LABELS = [
+      ['likes', 'Likes'],
+      ['follow', 'Latest Follower'],
+      ['gift', 'Gift Ticker'],
+      ['goal', 'Diamond Goal'],
+      ['featured', 'Featured Comment'],
+    ];
+    for (const [id, lbl] of WIDGET_LABELS) {
+      const l = document.createElement('label');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = true;
+      cb.addEventListener('change', () => {
+        if (cb.checked) {
+          if (!widgetState.widgets.includes(id)) widgetState.widgets.push(id);
+        } else {
+          widgetState.widgets = widgetState.widgets.filter((x) => x !== id);
+        }
+        updateWidgetUrl();
+      });
+      l.append(cb, document.createTextNode(lbl));
+      checksRow.appendChild(l);
+    }
+
+    const themeSel = document.createElement('select');
+    themeSel.className = 'live-select';
+    themeSel.innerHTML = '<option value="dark">Dark stream</option><option value="light">Light stream</option>';
+    themeSel.addEventListener('change', () => { widgetState.theme = themeSel.value; updateWidgetUrl(); });
+
+    const layoutSel = document.createElement('select');
+    layoutSel.className = 'live-select';
+    layoutSel.innerHTML =
+      '<option value="horizontal">16:9 Horizontal (1920×1080)</option>' +
+      '<option value="vertical">9:16 Vertical / TikTok (1080×1920)</option>';
+    layoutSel.addEventListener('change', () => {
+      widgetState.layout = layoutSel.value;
+      szWrap.style.display = widgetState.layout === 'vertical' ? 'inline-flex' : 'none';
+      if (widgetState.layout !== 'vertical') {
+        widgetState.safezone = false;
+        szCb.checked = false;
+      }
+      updateWidgetUrl();
+    });
+
+    const szWrap = document.createElement('label');
+    szWrap.style.cssText = 'display:none;align-items:center;gap:5px;cursor:pointer;font-size:12.5px';
+    const szCb = document.createElement('input');
+    szCb.type = 'checkbox';
+    szCb.addEventListener('change', () => { widgetState.safezone = szCb.checked; updateWidgetUrl(); });
+    szWrap.append(szCb, document.createTextNode('TikTok safe-zone guide'));
+
+    const optsRow = document.createElement('div');
+    optsRow.className = 'live-row';
+    optsRow.style.marginBottom = '10px';
+    optsRow.append(themeSel, layoutSel, szWrap);
+
+    const urlRow = document.createElement('div');
+    urlRow.className = 'live-row';
+    const overlayInput = document.createElement('input');
+    overlayInput.className = 'live-input live-widget-url';
+    overlayInput.readOnly = true;
+    overlayInput.setAttribute('aria-label', 'OBS overlay URL');
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'live-btn primary';
+    copyBtn.textContent = 'Copy OBS URL';
+    copyBtn.addEventListener('click', () => copyText(overlayInput.value, overlayInput, copyBtn));
+    const togglePrevBtn = document.createElement('button');
+    togglePrevBtn.type = 'button';
+    togglePrevBtn.className = 'live-btn';
+    togglePrevBtn.textContent = 'Show live preview';
+    urlRow.append(overlayInput, copyBtn, togglePrevBtn);
+
+    const previewShell = document.createElement('div');
+    previewShell.className = 'live-preview-shell';
+    previewShell.style.display = 'none';
+    let previewOpen = false;
+    togglePrevBtn.addEventListener('click', () => {
+      previewOpen = !previewOpen;
+      previewShell.style.display = previewOpen ? '' : 'none';
+      togglePrevBtn.textContent = previewOpen ? 'Hide live preview' : 'Show live preview';
+      if (previewOpen) updatePreviewIframe();
+      else previewShell.replaceChildren();
+    });
+
+    wbCard.append(checksRow, optsRow, urlRow, previewShell);
+    root.appendChild(wbCard);
+
+    function currentOverlayUrl() {
+      const origin = (location.protocol === 'http:' || location.protocol === 'https:')
+        ? location.origin
+        : 'http://127.0.0.1:7777';
+      const allSelected = widgetState.widgets.length === WIDGET_LABELS.length || widgetState.widgets.length === 0;
+      return buildWidgetUrl(origin + '/#/overlay-live', {
+        widgets: allSelected ? null : widgetState.widgets,
+        theme: widgetState.theme,
+        layout: widgetState.layout,
+        safezone: widgetState.safezone,
+      });
+    }
+
+    function updatePreviewIframe() {
+      if (!previewOpen) return;
+      previewShell.classList.toggle('vertical', widgetState.layout === 'vertical');
+      previewShell.replaceChildren();
+      const iframe = document.createElement('iframe');
+      iframe.src = currentOverlayUrl();
+      iframe.title = 'OBS overlay live preview';
+      previewShell.appendChild(iframe);
+    }
+
+    function updateWidgetUrl() {
+      overlayInput.value = currentOverlayUrl();
+      if (previewOpen) updatePreviewIframe();
+    }
+    updateWidgetUrl();
+
+    // -- Debug Injector + Action Log ---------------------------------------
+    const dbgCard = document.createElement('div');
+    dbgCard.className = 'live-card';
+    const dbgTitle = document.createElement('div');
+    dbgTitle.className = 'live-section-title';
+    dbgTitle.textContent = 'TEST EVENT INJECTOR (FIRES IN APP + OBS)';
     const injControls = document.createElement('div');
-    injControls.className = 'live-injector-controls';
+    injControls.className = 'live-row';
     const injType = document.createElement('select');
-    injType.setAttribute('aria-label', 'inject: event type');
+    injType.className = 'live-select';
     for (const t of ['gift', 'like', 'follow', 'share', 'subscribe', 'comment', 'system']) {
-      const option = document.createElement('option');
-      option.value = t;
-      option.textContent = t;
-      injType.appendChild(option);
+      const o = document.createElement('option');
+      o.value = t;
+      o.textContent = t;
+      injType.appendChild(o);
     }
     const injUser = document.createElement('input');
-    injUser.type = 'text';
-    injUser.value = 'debugger';
+    injUser.className = 'live-input';
+    injUser.value = 'superfan';
     injUser.placeholder = 'user';
+    injUser.style.width = '110px';
     const injGift = document.createElement('input');
-    injGift.type = 'text';
+    injGift.className = 'live-input';
     injGift.value = 'lion';
-    injGift.placeholder = 'gift name';
+    injGift.placeholder = 'gift';
+    injGift.style.width = '100px';
     const injCount = document.createElement('input');
+    injCount.className = 'live-input';
     injCount.type = 'number';
-    injCount.value = '1';
-    injCount.placeholder = 'count / diamonds';
+    injCount.value = '500';
+    injCount.placeholder = 'diamonds/count';
+    injCount.style.width = '105px';
     const injText = document.createElement('input');
-    injText.type = 'text';
-    injText.placeholder = 'text (comment)';
+    injText.className = 'live-input';
+    injText.placeholder = 'comment text';
+    injText.style.width = '150px';
     const fireBtn = document.createElement('button');
     fireBtn.type = 'button';
-    fireBtn.className = 'live-fire-btn';
-    fireBtn.textContent = 'FIRE';
-    injControls.appendChild(injType);
-    injControls.appendChild(injUser);
-    injControls.appendChild(injGift);
-    injControls.appendChild(injCount);
-    injControls.appendChild(injText);
-    injControls.appendChild(fireBtn);
-    injRow.appendChild(injTitle);
-    injRow.appendChild(injControls);
-    root.appendChild(injRow);
+    fireBtn.className = 'live-btn warn';
+    fireBtn.textContent = 'FIRE EVENT';
+    fireBtn.addEventListener('click', () => {
+      const t = injType.value;
+      const ev = { type: t, user: injUser.value.trim() || 'superfan' };
+      if (t === 'gift') {
+        ev.gift = injGift.value.trim() || 'lion';
+        const n = Number(injCount.value) || 1;
+        ev.count = 1;
+        ev.diamonds = n;
+      } else if (t === 'like') {
+        ev.count = Number(injCount.value) || 25;
+      } else if (t === 'comment' || t === 'system') {
+        ev.text = injText.value || 'lets gooo!';
+      }
+      injectEvent(ev);
+    });
+    injControls.append(injType, injUser, injGift, injCount, injText, fireBtn);
 
-    // (i) ACTION LOG — the last 20 fired actions with timestamps, so rule
-    // verification never depends on audio actually being audible.
-    const logBox = document.createElement('div');
-    logBox.className = 'live-actionlog';
     const logTitle = document.createElement('div');
-    logTitle.className = 'live-feed-title';
-    logTitle.textContent = 'action log (last ' + ACTION_LOG_LIMIT + ')';
+    logTitle.className = 'live-section-title';
+    logTitle.style.marginTop = '14px';
+    logTitle.textContent = 'ACTION LOG';
     const logList = document.createElement('div');
     logList.className = 'live-feed-list live-actionlog-list';
     logList.id = 'live-action-log';
-    logBox.appendChild(logTitle);
-    logBox.appendChild(logList);
-    root.appendChild(logBox);
 
-    // -- rules: rendering + execution --------------------------------------
+    dbgCard.append(dbgTitle, injControls, logTitle, logList);
+    root.appendChild(dbgCard);
 
-    function actionSummary(a) {
-      switch (a.do) {
-        case 'sound': return 'sound:' + (a.id || '?');
-        case 'tts':   return 'tts:' + (a.text || '');
-        case 'alert': return 'alert:' + (a.text || '');
-        case 'obs':   return 'obs:' + (a.scene || '?');
-        case 'goal':  return 'goal';
-        case 'keys':  return 'keys (disabled)';
-        default:      return a.do || '?';
-      }
-    }
+    el.appendChild(root);
 
-    function ruleSummary(rule) {
-      const w = rule.when || {};
-      let when = w.type;
-      if (w.name) when += ' ' + w.name;
-      if (w.gte !== undefined && w.gte !== null && w.gte !== '') when += ' ≥' + w.gte;
-      if (w.command) when += ' "' + w.command + '"';
-      const then = (rule.then || []).map(actionSummary).join(' + ') || 'nothing';
-      return when + ' → ' + then + ' (cd ' + (rule.cooldown ?? 0) + 's)';
-    }
-
-    function logAction(text) {
-      const t = new Date();
-      const pad = (n) => String(n).padStart(2, '0');
-      const line = document.createElement('div');
-      line.textContent =
-        pad(t.getHours()) + ':' + pad(t.getMinutes()) + ':' + pad(t.getSeconds()) + ' · ' + text;
-      logList.insertBefore(line, logList.firstChild);
-      while (logList.childElementCount > ACTION_LOG_LIMIT) {
-        logList.removeChild(logList.lastChild);
-      }
-    }
-
-    let alertTimer = null;
-    function showAlert(text, seconds) {
-      alertBanner.textContent = text;
-      alertBanner.style.display = '';
-      clearTimeout(alertTimer);
-      alertTimer = setTimeout(() => {
-        alertBanner.style.display = 'none';
-      }, Math.max(1, seconds) * 1000);
-    }
-
-    // Execute one action from a fired rule. `ev` is the triggering event
-    // (substitution already happened in the engine); every branch logs so
-    // the ACTION LOG stays the source of truth.
-    function runAction(a, ev) {
-      const via = ' — via ' + ((ev && ev.user) || '?');
-      switch (a.do) {
-        case 'sound': {
-          const ok = sounds.play(a.id, typeof a.gain === 'number' ? a.gain : 1, { mode: a.playback });
-          logAction(
-            'sound ' + (a.id || '?') + (a.playback ? ' [' + a.playback + ']' : '') +
-            (ok ? '' : ' (audio not played — see console)') + via
-          );
-          break;
-        }
-        case 'tts': {
-          const r = tts.speak(a.text, { rate: a.rate, voiceName: a.voiceName });
-          logAction('tts "' + (a.text || '') + '"' + (r === 'no-voices' ? ' (no-voices)' : '') + via);
-          break;
-        }
-        case 'alert': {
-          showAlert(a.text || '', Number(a.seconds) || 3);
-          logAction('alert ' + (a.text || '') + via);
-          break;
-        }
-        case 'obs': {
-          sendAction({ do: 'obs', scene: a.scene });
-          logAction('obs → ' + (a.scene || '?') + via);
-          break;
-        }
-        case 'goal':
-          logAction('goal (log only for now)' + via);
-          break;
-        case 'keys':
-          logAction('keys disabled in this build: ' + (a.text || '') + via);
-          break;
-        default:
-          logAction('unknown action ' + JSON.stringify(a) + via);
-      }
-    }
-
-    function renderRules() {
-      rulesList.textContent = '';
-      if (rules.length === 0) {
-        const empty = document.createElement('div');
-        empty.className = 'live-rules-empty';
-        empty.textContent = 'no rules yet — add one below';
-        rulesList.appendChild(empty);
-        return;
-      }
-      for (const rule of rules) {
-        const row = document.createElement('div');
-        row.className = 'live-rule-row';
-        const cb = document.createElement('input');
-        cb.type = 'checkbox';
-        cb.checked = rule.enabled !== false;
-        cb.setAttribute('aria-label', 'rule enabled');
-        cb.addEventListener('change', () => {
-          rule.enabled = cb.checked;
-          writeRules(rules);
-        });
-        const sum = document.createElement('span');
-        sum.className = 'live-rule-summary';
-        sum.textContent = ruleSummary(rule);
-        const testBtn = document.createElement('button');
-        testBtn.type = 'button';
-        testBtn.className = 'live-copy-btn';
-        testBtn.textContent = 'test';
-        testBtn.addEventListener('click', () => {
-          // Manual test bypasses the cooldown (lastFired saved/restored)
-          // and feeds a synthetic event in for {user}/{gift} substitution.
-          const fake = {
-            type: rule.when.type,
-            user: 'test',
-            gift: rule.when.name || 'test',
-            count: 10,
-            diamonds: 10,
-            text: rule.when.command || 'test',
-            ts: Date.now(),
-          };
-          const saved = rule.lastFired;
-          rule.lastFired = 0;
-          const res = apply(rule, fake, Date.now());
-          rule.lastFired = saved;
-          logAction('test fire → ' + ruleSummary(rule));
-          for (const a of res.actions || []) runAction(a, fake);
-        });
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'live-copy-btn';
-        delBtn.textContent = 'delete';
-        delBtn.addEventListener('click', () => {
-          const i = rules.indexOf(rule);
-          if (i !== -1) rules.splice(i, 1);
-          writeRules(rules);
-          renderRules();
-        });
-        row.appendChild(cb);
-        row.appendChild(sum);
-        row.appendChild(testBtn);
-        row.appendChild(delBtn);
-        rulesList.appendChild(row);
-      }
-    }
+    // -- Rendering functions -----------------------------------------------
 
     function renderCtxInputs() {
       const t = whenSelect.value;
@@ -700,9 +893,13 @@ registerTool('live', {
       gteInput.style.display = t === 'gift' || t === 'like' ? '' : 'none';
       commandInput.style.display = t === 'comment' ? '' : 'none';
     }
+    whenSelect.addEventListener('change', renderCtxInputs);
+    renderCtxInputs();
 
     function renderThenList() {
-      thenList.textContent = '';
+      thenList.replaceChildren();
+      const soundIds = sounds.listIds();
+      const obsScenes = s.obs.scenes || [];
       draftThen.forEach((a, idx) => {
         const row = document.createElement('div');
         row.className = 'live-then-row';
@@ -710,23 +907,24 @@ registerTool('live', {
         label.className = 'live-then-label';
         label.textContent = a.do;
         row.appendChild(label);
+
         if (a.do === 'sound') {
           const sel = document.createElement('select');
-          for (const id of SOUND_IDS) {
-            const option = document.createElement('option');
-            option.value = id;
-            option.textContent = id;
-            sel.appendChild(option);
+          sel.className = 'live-select';
+          for (const id of soundIds) {
+            const o = document.createElement('option');
+            o.value = id;
+            o.textContent = id;
+            sel.appendChild(o);
           }
+          if (!soundIds.includes(a.id)) a.id = soundIds[0] || 'chime';
           sel.value = a.id;
-          sel.addEventListener('change', () => {
-            draftThen[idx].id = sel.value;
-          });
+          sel.addEventListener('change', () => { draftThen[idx].id = sel.value; });
           row.appendChild(sel);
-          // playback mode: overlap (immediate, the default), queue or
-          // interrupt — see sounds.js. Absent/'' keeps rule JSON clean.
+
           const pb = document.createElement('select');
-          for (const [val, txt] of [['', 'overlap (now)'], ['queue', 'queue'], ['interrupt', 'interrupt']]) {
+          pb.className = 'live-select';
+          for (const [val, txt] of [['', 'overlap'], ['queue', 'queue'], ['interrupt', 'interrupt']]) {
             const o = document.createElement('option');
             o.value = val;
             o.textContent = txt;
@@ -739,56 +937,95 @@ registerTool('live', {
           });
           row.appendChild(pb);
         }
+
         if (a.do === 'tts' || a.do === 'alert') {
           const text = document.createElement('input');
-          text.type = 'text';
-          text.value = a.text;
-          text.placeholder = 'text ({user} / {gift} tokens ok)';
-          text.addEventListener('input', () => {
-            draftThen[idx].text = text.value;
-          });
+          text.className = 'live-input';
+          text.style.flex = '1';
+          text.value = a.text || '';
+          text.placeholder = '{user} / {gift} tokens ok';
+          text.addEventListener('input', () => { draftThen[idx].text = text.value; });
           row.appendChild(text);
           if (a.do === 'alert') {
             const secs = document.createElement('input');
+            secs.className = 'live-input';
             secs.type = 'number';
             secs.min = '1';
-            secs.value = String(a.seconds ?? 3);
-            secs.setAttribute('aria-label', 'alert seconds');
-            secs.addEventListener('input', () => {
-              draftThen[idx].seconds = Number(secs.value) || 3;
-            });
-            row.appendChild(secs);
+            secs.style.width = '64px';
+            secs.value = String(a.seconds ?? 4);
+            secs.addEventListener('input', () => { draftThen[idx].seconds = Number(secs.value) || 4; });
+            const confLbl = document.createElement('label');
+            confLbl.className = 'live-muted';
+            confLbl.style.cssText = 'display:inline-flex;align-items:center;gap:4px;cursor:pointer';
+            const confCb = document.createElement('input');
+            confCb.type = 'checkbox';
+            confCb.checked = Boolean(a.confetti);
+            confCb.addEventListener('change', () => { draftThen[idx].confetti = confCb.checked; });
+            confLbl.append(confCb, document.createTextNode('confetti'));
+            row.append(secs, confLbl);
           }
         }
+
         if (a.do === 'obs') {
-          const scene = document.createElement('input');
-          scene.type = 'text';
-          scene.value = a.scene;
-          scene.placeholder = 'obs scene name';
-          scene.addEventListener('input', () => {
-            draftThen[idx].scene = scene.value;
-          });
-          row.appendChild(scene);
+          if (obsScenes.length > 0) {
+            const sel = document.createElement('select');
+            sel.className = 'live-select';
+            for (const sc of obsScenes) {
+              const o = document.createElement('option');
+              o.value = sc;
+              o.textContent = sc;
+              sel.appendChild(o);
+            }
+            if (!obsScenes.includes(a.scene)) {
+              const custom = document.createElement('option');
+              custom.value = a.scene || '';
+              custom.textContent = (a.scene || 'custom') + ' (not in OBS)';
+              sel.appendChild(custom);
+            }
+            sel.value = a.scene || obsScenes[0];
+            draftThen[idx].scene = sel.value;
+            sel.addEventListener('change', () => { draftThen[idx].scene = sel.value; });
+            row.appendChild(sel);
+          } else {
+            const scene = document.createElement('input');
+            scene.className = 'live-input';
+            scene.style.flex = '1';
+            scene.value = a.scene || '';
+            scene.placeholder = 'OBS scene name (connect OBS for dropdown)';
+            scene.addEventListener('input', () => { draftThen[idx].scene = scene.value; });
+            row.appendChild(scene);
+          }
         }
+
+        if (a.do === 'goal') {
+          const amt = document.createElement('input');
+          amt.className = 'live-input';
+          amt.type = 'number';
+          amt.style.width = '90px';
+          amt.value = String(a.amount ?? 100);
+          amt.addEventListener('input', () => { draftThen[idx].amount = Number(amt.value) || 100; });
+          const u = document.createElement('span');
+          u.className = 'live-muted';
+          u.textContent = 'diamonds';
+          row.append(amt, u);
+        }
+
         const rm = document.createElement('button');
         rm.type = 'button';
-        rm.className = 'live-copy-btn live-then-rm';
+        rm.className = 'live-btn';
         rm.textContent = '×';
-        rm.setAttribute('aria-label', 'remove action');
-        rm.addEventListener('click', () => {
-          draftThen.splice(idx, 1);
-          renderThenList();
-        });
+        rm.addEventListener('click', () => { draftThen.splice(idx, 1); renderThenList(); });
         row.appendChild(rm);
         thenList.appendChild(row);
       });
     }
 
-    whenSelect.addEventListener('change', renderCtxInputs);
-    renderCtxInputs();
-    renderThenList();
-
     saveBtn.addEventListener('click', () => {
+      if (draftThen.length === 0) {
+        ruleErr.textContent = 'Add at least one action (+ sound, + alert, + tts, + obs) first.';
+        return;
+      }
+      ruleErr.textContent = '';
       const rule = newRule();
       const t = whenSelect.value;
       rule.when = { type: t };
@@ -801,11 +1038,7 @@ registerTool('live', {
       const cd = Number(cooldownInput.value);
       rule.cooldown = Number.isFinite(cd) && cd >= 0 ? cd : 10;
       rule.then = draftThen.map((a) => ({ ...a }));
-      rules.push(rule);
-      writeRules(rules);
-      renderRules();
-      logAction('rule saved: ' + ruleSummary(rule));
-      // reset the form for the next rule
+      addRule(rule);
       draftThen.length = 0;
       renderThenList();
       nameInput.value = '';
@@ -813,227 +1046,235 @@ registerTool('live', {
       commandInput.value = '';
     });
 
-    fireBtn.addEventListener('click', () => {
-      const t = injType.value;
-      const ev = {
-        type: t,
-        user: injUser.value.trim() || 'debugger',
-        ts: Date.now(),
-      };
-      if (t === 'gift') {
-        ev.gift = injGift.value.trim() || 'gift';
-        const n = Number(injCount.value) || 1;
-        ev.count = n;
-        ev.diamonds = n; // injector shortcut: count doubles as diamonds
-      } else if (t === 'like') {
-        ev.count = Number(injCount.value) || 1;
-      } else if (t === 'comment' || t === 'system') {
-        ev.text = injText.value;
-      }
-      busEmit('event', ev); // the exact path live/ws.js takes for real events
-    });
-
-    renderRules();
-
-    // (f) OBS overlay URL row (copy into an OBS browser source)
-    const overlayRow = document.createElement('div');
-    overlayRow.className = 'live-overlay-row';
-    const overlayInput = document.createElement('input');
-    overlayInput.type = 'text';
-    overlayInput.readOnly = true;
-    overlayInput.value = OVERLAY_URL;
-    overlayInput.setAttribute('aria-label', 'OBS overlay URL');
-    const copyBtn = document.createElement('button');
-    copyBtn.type = 'button';
-    copyBtn.className = 'live-copy-btn';
-    copyBtn.textContent = 'copy';
-    overlayRow.appendChild(overlayInput);
-    overlayRow.appendChild(copyBtn);
-    root.appendChild(overlayRow);
-
-    el.appendChild(root);
-
-    // -- rendering ----------------------------------------------------------
-
-    let likesSum = 0;
-    let followsCount = 0;
-    let sharesCount = 0;
-    let commentsCount = 0;
-    let latestFollower = null;
-    let topGifter = { user: null, total: 0 };
-    const giftTotals = new Map(); // user -> diamonds this session
-
-    function renderGoal() {
-      const pct = Math.min(100, (diamondsSum / target) * 100);
-      fill.style.width = pct + '%';
-      goalText.textContent =
-        'GOAL ' + diamondsSum + ' / ' + target + ' diamonds (' + Math.floor(pct) + '%)';
-    }
-
-    function renderHighlights() {
-      followerEl.textContent = latestFollower || '—';
-      topEl.textContent = topGifter.user
-        ? topGifter.user + ' (' + topGifter.total + ' diamonds)'
-        : '—';
-    }
-
-    // Feature a comment onto the OBS overlay: POSTs to the bridge's
-    // in-memory /featured relay. The widget polls GET /featured because
-    // OBS's embedded browser cannot see this page's localStorage.
-    async function featureComment(ev, btn) {
-      btn.disabled = true;
-      try {
-        const res = await fetch('/featured', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user: ev.user || '', text: ev.text || '' }),
+    function renderSoundboard() {
+      sbGrid.replaceChildren();
+      const ids = sounds.listIds();
+      const customMap = new Map(sounds.getCustom().map((c) => [c.id, c]));
+      ids.forEach((id, idx) => {
+        const pad = document.createElement('button');
+        pad.type = 'button';
+        pad.className = 'live-pad';
+        const nm = document.createElement('span');
+        nm.className = 'live-pad-name';
+        nm.textContent = '▶ ' + id;
+        const hk = document.createElement('span');
+        hk.className = 'live-pad-key';
+        hk.textContent = idx < 9 ? 'key ' + (idx + 1) : 'click to play';
+        pad.append(nm, hk);
+        pad.addEventListener('click', () => {
+          sounds.unlock();
+          sounds.play(id, 1);
         });
-        if (res.status !== 204 && !res.ok) throw new Error('HTTP ' + res.status);
-        logAction('featured "' + (ev.text || '') + '" by ' + (ev.user || '?'));
-      } catch (err) {
-        console.warn('[live] feature failed:', err);
-        logAction('feature FAILED (bridge down or pre-update build)');
-        btn.classList.add('live-feature-err');
-        setTimeout(() => btn.classList.remove('live-feature-err'), 900);
-      } finally {
-        btn.disabled = false;
-      }
-    }
-
-    function addFeedLine(ev) {
-      const line = document.createElement('div');
-      line.className = feedClass(ev.type);
-      line.textContent = feedLine(ev);
-      if (ev.type === 'comment') {
-        line.classList.add('ev-flex');
-        const span = document.createElement('span');
-        span.textContent = line.textContent;
-        line.textContent = '';
-        line.appendChild(span);
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'live-feature-btn';
-        btn.title = 'feature this comment on the overlay';
-        btn.textContent = '\u2605';
-        btn.addEventListener('click', () => featureComment(ev, btn));
-        line.appendChild(btn);
-      }
-      feedList.insertBefore(line, feedList.firstChild);
-      while (feedList.childElementCount > FEED_LIMIT) {
-        feedList.removeChild(feedList.lastChild);
-      }
-    }
-
-    function applyEvent(ev) {
-      switch (ev.type) {
-        case 'gift': {
-          const d = Number(ev.diamonds) || 0;
-          diamondsSum += d;
-          diamonds.v.textContent = String(diamondsSum);
-          const user = ev.user || 'unknown';
-          const total = (giftTotals.get(user) || 0) + d;
-          giftTotals.set(user, total);
-          if (total > topGifter.total) topGifter = { user, total };
-          renderHighlights();
-          renderGoal();
-          break;
+        const custom = customMap.get(id);
+        if (custom) {
+          const del = document.createElement('button');
+          del.type = 'button';
+          del.className = 'live-pad-del';
+          del.textContent = '×';
+          del.title = 'delete custom sound';
+          del.addEventListener('click', (e) => {
+            e.stopPropagation();
+            sounds.remove(custom.filename).then(() => {
+              renderSoundboard();
+              renderThenList();
+            });
+          });
+          pad.appendChild(del);
         }
-        case 'like':
-          likesSum += Number(ev.count) || 0;
-          likes.v.textContent = String(likesSum);
-          break;
-        case 'follow':
-          followsCount += 1;
-          follows.v.textContent = String(followsCount);
-          latestFollower = ev.user || 'unknown';
-          renderHighlights();
-          break;
-        case 'share':
-          sharesCount += 1;
-          shares.v.textContent = String(sharesCount);
-          break;
-        case 'comment':
-          commentsCount += 1;
-          comments.v.textContent = String(commentsCount);
-          break;
-        default:
-          break; // system + future types still land in the feed below
+        sbGrid.appendChild(pad);
+      });
+    }
+
+    function renderRules() {
+      rulesList.replaceChildren();
+      if (s.rules.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'live-muted';
+        empty.textContent = 'No rules yet — create your first gift/comment trigger below.';
+        rulesList.appendChild(empty);
+        return;
       }
-      addFeedLine(ev);
+      for (const rule of s.rules) {
+        const row = document.createElement('div');
+        row.className = 'live-rule-row';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = rule.enabled !== false;
+        cb.addEventListener('change', () => toggleRule(rule, cb.checked));
+        const sum = document.createElement('span');
+        sum.className = 'live-rule-summary';
+        sum.textContent = ruleSummary(rule);
+        const testBtn = document.createElement('button');
+        testBtn.type = 'button';
+        testBtn.className = 'live-btn';
+        testBtn.textContent = 'Test';
+        testBtn.addEventListener('click', () => testRule(rule));
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'live-btn';
+        delBtn.textContent = 'Delete';
+        delBtn.addEventListener('click', () => deleteRule(rule));
+        row.append(cb, sum, testBtn, delBtn);
+        rulesList.appendChild(row);
+      }
     }
 
-    function applyStatus(st) {
-      const text = statusText(st);
-      stateEl.textContent = text;
-      badge.style.display = st && st.source === 'mock' ? '' : 'none';
-      emitStatus(text, statusCls(st)); // footer pill, via main.js
+    function renderFeed() {
+      feedList.replaceChildren();
+      if (s.feed.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'live-muted';
+        empty.textContent = 'Waiting for events — click "Mock Mode" or "FIRE EVENT" to test.';
+        feedList.appendChild(empty);
+        return;
+      }
+      for (const ev of s.feed) {
+        const line = document.createElement('div');
+        line.className = feedClass(ev.type);
+        if (ev.type === 'comment') {
+          line.classList.add('ev-flex');
+          const span = document.createElement('span');
+          span.textContent = feedLine(ev);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'live-feature-btn';
+          btn.title = 'Spotlight this comment on the OBS overlay';
+          btn.textContent = '★';
+          btn.addEventListener('click', () => featureComment(ev.user, ev.text).catch(() => {}));
+          line.append(span, btn);
+        } else {
+          line.textContent = feedLine(ev);
+        }
+        feedList.appendChild(line);
+      }
     }
 
-    // goal target editing: persist, keep the bar honest
-    goalInput.addEventListener('change', () => {
-      const n = Number(goalInput.value);
-      if (Number.isFinite(n) && n > 0) {
-        target = Math.floor(n);
-        writeGoal(target);
+    function renderActionLog() {
+      logList.replaceChildren();
+      for (const item of s.actionLog) {
+        const d = document.createElement('div');
+        d.textContent = item.ts + ' · ' + item.text;
+        logList.appendChild(d);
+      }
+    }
+
+    function renderObsDeck() {
+      obsScenesBox.replaceChildren();
+      const obs = s.obs;
+      obsBadge.textContent = 'OBS: ' + obs.state;
+      obsBadge.className = 'live-badge' + (obs.state === 'connected' ? ' ok' : '');
+      if (obs.scenes && obs.scenes.length > 0) {
+        const lbl = document.createElement('span');
+        lbl.className = 'live-muted';
+        lbl.style.alignSelf = 'center';
+        lbl.textContent = 'Scene deck:';
+        obsScenesBox.appendChild(lbl);
+        for (const sc of obs.scenes) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'live-btn' + (sc === obs.currentScene ? ' active' : '');
+          b.textContent = sc;
+          b.addEventListener('click', () => switchObsScene(sc));
+          obsScenesBox.appendChild(b);
+        }
+      } else if (obs.lastError && obs.state !== 'disconnected') {
+        const err = document.createElement('span');
+        err.className = 'live-muted';
+        err.textContent = obs.lastError;
+        obsScenesBox.appendChild(err);
+      }
+    }
+
+    function renderAll() {
+      const accent = getBrand().accent || '#e63946';
+      fill.style.background = accent;
+      alertBanner.style.color = accent;
+
+      const st = getBridgeStatus();
+      const txt = statusText(st);
+      stateEl.textContent = txt;
+      emitStatus(txt, statusCls(st));
+
+      badge.textContent = 'source: ' + (s.meta.mode === 'mock' ? 'mock' : (s.meta.source || 'idle'));
+      badge.className = 'live-badge' + (s.meta.mode === 'tiktok' ? ' ok' : '');
+
+      if (s.meta.lastError) {
+        connErr.textContent = s.meta.lastError;
+        connErr.style.display = '';
+      }
+
+      diamonds.v.textContent = s.stats.diamonds.toLocaleString();
+      likes.v.textContent = s.stats.likes.toLocaleString();
+      follows.v.textContent = s.stats.follows.toLocaleString();
+      shares.v.textContent = s.stats.shares.toLocaleString();
+      comments.v.textContent = s.stats.comments.toLocaleString();
+
+      const pct = Math.min(100, (s.stats.diamonds / Math.max(1, s.goalTarget)) * 100);
+      fill.style.width = pct + '%';
+      goalText.textContent = 'GOAL ' + s.stats.diamonds.toLocaleString() + ' / ' + s.goalTarget.toLocaleString() + ' diamonds (' + Math.floor(pct) + '%)';
+      if (document.activeElement !== goalInput) goalInput.value = String(s.goalTarget);
+
+      followerEl.textContent = s.latestFollower || '—';
+      topEl.textContent = s.topGifter.user
+        ? s.topGifter.user + ' (' + s.topGifter.total.toLocaleString() + ' diamonds)'
+        : '—';
+
+      if (s.featured && s.featured.text) {
+        featuredTxt.textContent = '★ Featured on stream — ' + (s.featured.user || 'viewer') + ': "' + s.featured.text + '"';
+        featuredBar.style.display = '';
       } else {
-        goalInput.value = String(target); // ignore junk input
+        featuredBar.style.display = 'none';
       }
-      renderGoal();
-    });
 
-    copyBtn.addEventListener('click', async () => {
-      let copied = false;
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(OVERLAY_URL);
-          copied = true;
+      if (s.activeAlert && s.activeAlert.text) {
+        alertBanner.textContent = (s.activeAlert.confetti ? '🎉 ' : '') + s.activeAlert.text;
+        alertBanner.style.display = '';
+      } else {
+        alertBanner.style.display = 'none';
+      }
+
+      renderObsDeck();
+      renderFeed();
+      renderRules();
+      renderActionLog();
+      renderSoundboard();
+    }
+
+    // Soundboard hotkeys 1..9 (when not typing in an input)
+    function onKeyDown(e) {
+      if (!root.isConnected) {
+        window.removeEventListener('keydown', onKeyDown);
+        return;
+      }
+      const tag = e.target && e.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key >= '1' && e.key <= '9') {
+        const idx = Number(e.key) - 1;
+        const ids = sounds.listIds();
+        if (ids[idx]) {
+          sounds.unlock();
+          sounds.play(ids[idx], 1);
         }
-      } catch {
-        copied = false;
       }
-      if (!copied) {
-        // clipboard blocked (permissions): select the field so the
-        // keyboard shortcut finishes the job
-        overlayInput.focus();
-        overlayInput.select();
-      }
-      copyBtn.textContent = copied ? 'copied!' : 'selected — copy now';
-      setTimeout(() => { copyBtn.textContent = 'copy'; }, 1500);
-    });
+    }
+    window.addEventListener('keydown', onKeyDown);
 
-    renderGoal();
-    renderHighlights();
-    applyStatus(bridgeStatus()); // seed with whatever happened before mount
-
-    // The router has no unmount hook, so each handler checks its own root
-    // and detaches itself once this panel is swapped out.
-    const offStatus = busOn('bridge-status', (st) => {
+    const offStatus = busOn('bridge-status', () => {
       if (!root.isConnected) { offStatus(); return; }
-      applyStatus(st);
+      renderAll();
     });
-    const offEvents = onEvent((ev) => {
-      if (!root.isConnected) { offEvents(); return; }
-      applyEvent(ev);
+    const offSession = busOn('session:updated', ({ kind } = {}) => {
+      if (!root.isConnected) { offSession(); return; }
+      renderAll();
+      if (kind === 'obs' || kind === 'sounds') renderThenList();
+    });
+    const offBrand = busOn('brand:changed', () => {
+      if (!root.isConnected) { offBrand(); return; }
+      renderAll();
     });
 
-    // Rules executor: every bus event (real or injected) runs the pure
-    // engine. Fired actions execute + log; a matching rule stopped by its
-    // cooldown gets a 'blocked' log line so the operator sees WHY nothing
-    // happened.
-    const offRuleEvents = onEvent((ev) => {
-      if (!root.isConnected) { offRuleEvents(); return; }
-      const now = Date.now();
-      const fired = applyRules(rules, ev, now);
-      for (const f of fired) {
-        for (const a of f.actions) runAction(a, ev);
-      }
-      for (const rule of rules) {
-        if (fired.some((f) => f.rule === rule)) continue; // this one just fired
-        if (!rule.enabled || !match(rule, ev)) continue;
-        if (now - (rule.lastFired || 0) < (Number(rule.cooldown) || 0) * 1000) {
-          logAction('blocked: cooldown — ' + ruleSummary(rule) + ' — via ' + (ev.user || '?'));
-        }
-      }
-    });
+    renderAll();
+    renderThenList();
   },
 });

@@ -1,7 +1,5 @@
 // DOM renderer. Same layer model as render-canvas.js, but as live DOM:
-// this is what OBS reads as a browser source and what editors preview.
-// Sizes are px at the design size (w, h). OBS browser sources are set to
-// the same px, so text renders identically on stream.
+// supports optional text FX (outline stroke, drop shadow, backdrop pill).
 import { sortLayers, resolveText } from './layers.js';
 
 export function renderDOM(layers, { w, h, brand }, container, { editable = false } = {}) {
@@ -30,13 +28,34 @@ export function renderDOM(layers, { w, h, brand }, container, { editable = false
       overflow: 'hidden',
     });
     if (l.type === 'text') {
+      const sizePx = Math.max(6, (l.size ?? 0.08) * h);
       el.style.whiteSpace = 'pre';
       el.style.textAlign = l.align ?? 'center';
       el.style.color = (l.accent && brand) ? brand.accent : (l.fill ?? '#ffffff');
       el.style.fontFamily = "'Arial Black', Impact, system-ui, sans-serif";
       el.style.fontWeight = l.weight ?? 900;
-      el.style.fontSize = Math.max(6, (l.size ?? 0.08) * h) + 'px';
+      el.style.fontSize = sizePx + 'px';
       el.style.lineHeight = '1.15';
+      if (l.align === 'left') el.style.justifyContent = 'flex-start';
+      else if (l.align === 'right') el.style.justifyContent = 'flex-end';
+
+      if (l.strokeWidth && Number(l.strokeWidth) > 0) {
+        const sw = Math.max(1, (Number(l.strokeWidth) / 100) * sizePx);
+        const sc = l.strokeColor || '#000000';
+        el.style.webkitTextStroke = `${sw}px ${sc}`;
+        el.style.paintOrder = 'stroke fill';
+      }
+      if (l.shadow) {
+        const blur = Math.max(4, Math.round(sizePx * 0.22));
+        const off = Math.max(2, Math.round(sizePx * 0.07));
+        el.style.textShadow = `0 ${off}px ${blur}px rgba(0, 0, 0, 0.85)`;
+      }
+      if (l.pillBg) {
+        el.style.background = l.pillColor || 'rgba(10, 12, 18, 0.78)';
+        el.style.borderRadius = Math.max(8, Math.round(h * 0.02)) + 'px';
+        el.style.padding = `0 ${Math.max(10, Math.round(sizePx * 0.35))}px`;
+        el.style.boxSizing = 'border-box';
+      }
       el.textContent = resolveText(l.text, brand);
     } else if (l.type === 'image') {
       if (l.src) {

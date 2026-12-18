@@ -1,6 +1,6 @@
 // BACKSTAGE — brand store.
-// The ONE module allowed to touch localStorage for brand data; every other
-// module imports this API instead.
+// Persists to localStorage AND syncs with the local bridge (/state) so OBS
+// browser sources always see your real brand colors, name, tagline & logo.
 
 const KEY = 'backstage.brand';
 
@@ -26,9 +26,6 @@ function deepClone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-// Merge raw data over the defaults. Missing or invalid fields can never
-// break the schema: each known key keeps its default unless the incoming
-// value has the right type.
 function normalize(raw) {
   const brand = deepClone(DEFAULTS);
   if (!raw || typeof raw !== 'object') return brand;
@@ -54,7 +51,7 @@ function readStorage() {
     const raw = localStorage.getItem(KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {
-    return null; // storage unavailable or corrupt — fall back to defaults
+    return null;
   }
 }
 
@@ -66,38 +63,41 @@ function writeStorage(data) {
   }
 }
 
-/**
- * Load the brand from localStorage, merged over defaults.
- * @returns {object} the loaded brand (a deep copy)
- */
+function syncToBridge(data) {
+  if (typeof fetch !== 'function' || typeof location === 'undefined') return;
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
+  fetch('/state', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ brand: data }),
+  }).catch(() => {});
+}
+
 export function load() {
   state = normalize(readStorage());
   return get();
 }
 
-/**
- * Persist a brand. Partial data merges over the defaults, same as load().
- * @param {object} data brand fields to save
- * @returns {object} the resulting brand (a deep copy)
- */
-export function save(data) {
+export function save(data, { sync = true } = {}) {
+  state = normalize(data);
+  writeStorage(state);
+  if (sync) syncToBridge(state);
+  return get();
+}
+
+/** Apply brand state pushed from the bridge (no echo POST). */
+export function applyRemote(data) {
+  if (!data || typeof data !== 'object') return get();
   state = normalize(data);
   writeStorage(state);
   return get();
 }
 
-/**
- * The current brand object (a deep copy — mutate it, then save() it).
- * @returns {object}
- */
 export function get() {
   if (!state) load();
   return deepClone(state);
 }
 
-/**
- * Download the current brand as backstage-brand.json.
- */
 export function exportFile() {
   const data = get();
   const blob = new Blob([JSON.stringify(data, null, 2)], {
@@ -113,12 +113,6 @@ export function exportFile() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/**
- * Import a brand from a JSON File.
- * @param {File} file a JSON file containing at least a `name`
- * @returns {Promise<object>} resolves with the saved brand; rejects with an
- *   Error if the file is unreadable, not valid JSON, or has no name.
- */
 export function importFile(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

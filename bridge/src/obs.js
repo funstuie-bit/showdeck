@@ -72,6 +72,18 @@ export function buildSetSceneRequest(sceneName, requestId) {
 }
 
 /**
+ * The GetSceneList request frame (op 6).
+ * @param {string} requestId
+ * @returns {{op: number, d: object}}
+ */
+export function buildGetSceneListRequest(requestId) {
+  return {
+    op: 6,
+    d: { requestType: 'GetSceneList', requestId, requestData: {} },
+  };
+}
+
+/**
  * Connect to an obs-websocket v5 server and finish the handshake.
  * Rejects (no retry, no silent fallback) on connect error, close, a
  * non-Hello first frame, wrong Identify response or a 10s handshake
@@ -197,6 +209,47 @@ export async function connectObs({ host = '127.0.0.1', port, password = '' } = {
     });
   }
 
+  /**
+   * Fetch all OBS scene names + current program scene.
+   * @returns {Promise<{currentScene: string, scenes: string[]}>}
+   */
+  function getSceneList() {
+    if (dead) return Promise.reject(new Error(`obs: connection is down (${dead.message})`));
+    const requestId = 'req-' + nextReq++;
+    const frame = buildGetSceneListRequest(requestId);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(requestId);
+        reject(new Error(`obs: GetSceneList timed out after ${REQUEST_TIMEOUT_MS}ms`));
+      }, REQUEST_TIMEOUT_MS);
+      pending.set(requestId, {
+        resolve: (d) => {
+          const data = d && d.responseData ? d.responseData : {};
+          const rawScenes = Array.isArray(data.scenes) ? data.scenes : [];
+          // OBS returns scenes bottom-to-top; reverse so top scenes appear first.
+          const scenes = rawScenes
+            .map((s) => (s && typeof s.sceneName === 'string' ? s.sceneName : ''))
+            .filter(Boolean)
+            .reverse();
+          const currentScene = typeof data.currentProgramSceneName === 'string'
+            ? data.currentProgramSceneName
+            : '';
+          resolve({ currentScene, scenes });
+        },
+        reject,
+        timer,
+      });
+      ws.send(JSON.stringify(frame));
+    });
+  }
+
+  /** Register a callback fired if the underlying socket drops. */
+  function onDisconnect(fn) {
+    ws.once('close', () => {
+      if (typeof fn === 'function') fn();
+    });
+  }
+
   /** Close the socket. Pending requests reject. */
   function close() {
     try {
@@ -206,5 +259,153 @@ export async function connectObs({ host = '127.0.0.1', port, password = '' } = {
     }
   }
 
-  return { setScene, close };
+  return { setScene, getSceneList, onDisconnect, close };
+}
+
+/**
+ * Resilient OBS WebSocket manager with automatic backoff reconnect,
+ * dynamic connect/disconnect from the UI, and scene-list caching.
+ * @param {{ onStatus?: (status: object) => void }} [opts]
+ */
+export function makeObsManager({ onStatus } = {}) {
+  const BACKOFF_START_MS = 1500;
+  const BACKOFF_MAX_MS = 15000;
+
+  let client = null;
+  let config = null; // { host, port, password }
+  let state = 'disconnected'; // 'disconnected' | 'connecting' | 'connected' | 'retrying'
+  let scenes = [];
+  let currentScene = '';
+  let lastError = null;
+  let retryTimer = null;
+  let backoffMs = BACKOFF_START_MS;
+  let epoch = 0; // incremented on disconnect/reconnect to cancel stale attempts
+
+  function snapshot() {
+    return {
+      state,
+      host: config ? config.host : '127.0.0.1',
+      port: config ? config.port : 4455,
+      scenes: scenes.slice(),
+      currentScene,
+      lastError,
+    };
+  }
+
+  function announce() {
+    if (typeof onStatus === 'function') onStatus(snapshot());
+  }
+
+  function clearRetry() {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  }
+
+  function scheduleReconnect(myEpoch) {
+    if (myEpoch !== epoch || !config) return;
+    clearRetry();
+    state = 'retrying';
+    announce();
+    const wait = backoffMs;
+    backoffMs = Math.min(backoffMs * 2, BACKOFF_MAX_MS);
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      attemptConnect(myEpoch);
+    }, wait);
+  }
+
+  async function attemptConnect(myEpoch) {
+    if (myEpoch !== epoch || !config) return false;
+    state = state === 'retrying' ? 'retrying' : 'connecting';
+    announce();
+    try {
+      const c = await connectObs(config);
+      if (myEpoch !== epoch) {
+        c.close();
+        return false;
+      }
+      client = c;
+      state = 'connected';
+      lastError = null;
+      backoffMs = BACKOFF_START_MS;
+      try {
+        const list = await c.getSceneList();
+        scenes = list.scenes;
+        currentScene = list.currentScene;
+      } catch {
+        // Older/mock OBS servers might not support GetSceneList; stay connected
+      }
+      announce();
+      c.onDisconnect(() => {
+        if (myEpoch !== epoch) return;
+        client = null;
+        lastError = 'OBS connection dropped — reconnecting...';
+        scheduleReconnect(myEpoch);
+      });
+      return true;
+    } catch (err) {
+      if (myEpoch !== epoch) return false;
+      client = null;
+      lastError = err && err.message ? err.message : String(err);
+      scheduleReconnect(myEpoch);
+      return false;
+    }
+  }
+
+  /** Connect (or reconnect with new config). Never throws; enters retry loop if OBS is closed. */
+  async function connect({ host = '127.0.0.1', port = 4455, password = '' } = {}) {
+    epoch += 1;
+    const myEpoch = epoch;
+    clearRetry();
+    if (client) {
+      try { client.close(); } catch { /* ignore */ }
+      client = null;
+    }
+    config = { host: host || '127.0.0.1', port: Number(port) || 4455, password: String(password || '') };
+    backoffMs = BACKOFF_START_MS;
+    lastError = null;
+    state = 'connecting';
+    const ok = await attemptConnect(myEpoch);
+    return { ok, status: snapshot() };
+  }
+
+  function disconnect() {
+    epoch += 1;
+    clearRetry();
+    if (client) {
+      try { client.close(); } catch { /* ignore */ }
+      client = null;
+    }
+    config = null;
+    state = 'disconnected';
+    scenes = [];
+    currentScene = '';
+    lastError = null;
+    announce();
+  }
+
+  async function refreshScenes() {
+    if (!client) return snapshot();
+    try {
+      const list = await client.getSceneList();
+      scenes = list.scenes;
+      currentScene = list.currentScene;
+      announce();
+    } catch (err) {
+      lastError = err && err.message ? err.message : String(err);
+    }
+    return snapshot();
+  }
+
+  async function setScene(sceneName) {
+    if (!client) throw new Error('OBS is not connected');
+    const res = await client.setScene(sceneName);
+    currentScene = sceneName;
+    announce();
+    return res;
+  }
+
+  return { connect, disconnect, refreshScenes, setScene, status: snapshot };
 }

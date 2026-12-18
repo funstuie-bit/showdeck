@@ -14,3 +14,8 @@ backstage-safety-report.html
 
 # bun build cache junk
 .*.bun-build
+
+# synced local bridge state and custom sound effects
+backstage-state.json
+sounds/
+bridge/package-lock.json

@@ -1,5 +1,5 @@
 // Canvas renderer + PNG export. Same layer model as render-dom.js, pixel output.
-// Used for: thumbnail maker, scene maker PNG export, overlay PNG sets.
+// Supports text outline stroke, drop shadow, and backdrop pill.
 import { sortLayers, resolveText } from './layers.js';
 
 const imgCache = new Map(); // src -> HTMLImageElement after decode
@@ -43,18 +43,47 @@ export function renderCanvas(layers, { w, h, brand }, canvas) {
     if (l.type === 'text') {
       const fill = (l.accent && brand) ? brand.accent : (l.fill ?? '#ffffff');
       const size = Math.max(6, (l.size ?? 0.08) * h);
+
+      if (l.pillBg) {
+        ctx.fillStyle = l.pillColor || 'rgba(10, 12, 18, 0.78)';
+        roundRect(ctx, -lw / 2, -lh / 2, lw, lh, Math.max(8, h * 0.02));
+        ctx.fill();
+      }
+
       ctx.font = `${l.weight ?? 900} ${size}px 'Arial Black', Impact, system-ui, sans-serif`;
-      ctx.fillStyle = fill;
       ctx.textAlign = l.align ?? 'center';
       ctx.textBaseline = 'middle';
       const lines = resolveText(l.text, brand).split('\n');
       const lineH = size * 1.15;
-      lines.forEach((ln, i) => ctx.fillText(ln, 0, (i - (lines.length - 1) / 2) * lineH));
+      const padX = l.pillBg ? Math.max(10, size * 0.35) : 0;
+      const textX = l.align === 'left' ? -lw / 2 + padX : l.align === 'right' ? lw / 2 - padX : 0;
+
+      if (l.shadow) {
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+        ctx.shadowBlur = Math.max(4, size * 0.22);
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = Math.max(2, size * 0.07);
+      }
+
+      if (l.strokeWidth && Number(l.strokeWidth) > 0) {
+        ctx.lineWidth = Math.max(2, (Number(l.strokeWidth) / 100) * size * 2);
+        ctx.strokeStyle = l.strokeColor || '#000000';
+        ctx.lineJoin = 'round';
+        lines.forEach((ln, i) => ctx.strokeText(ln, textX, (i - (lines.length - 1) / 2) * lineH));
+      }
+
+      ctx.fillStyle = fill;
+      lines.forEach((ln, i) => ctx.fillText(ln, textX, (i - (lines.length - 1) / 2) * lineH));
     } else if (l.type === 'image') {
       const img = l.src ? imgCache.get(l.src) : null;
       if (img) {
-        const scale = Math.max(lw / img.naturalWidth, lh / img.naturalHeight);
+        const scale = l.fit === 'contain'
+          ? Math.min(lw / img.naturalWidth, lh / img.naturalHeight)
+          : Math.max(lw / img.naturalWidth, lh / img.naturalHeight);
         const dw = img.naturalWidth * scale, dh = img.naturalHeight * scale;
+        ctx.beginPath();
+        ctx.rect(-lw / 2, -lh / 2, lw, lh);
+        ctx.clip();
         ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
       }
     } else { // bars and rect share the same draw

@@ -94,7 +94,7 @@ a { color: inherit; }
 #panel {
   margin-left: var(--sidebar-w);
   padding: 28px 32px 64px;
-  max-width: 980px;
+  max-width: 1180px;
 }
 
 .panel-title {

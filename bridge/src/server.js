@@ -1,12 +1,12 @@
-// BACKSTAGE bridge — static UI + /events WebSocket (Phase 1, task 1.1).
-// Featured-comment relay (Phase C, task C3): POST/GET /featured, in memory.
+// BACKSTAGE bridge — static UI + /events WebSocket + local sync & control APIs.
 // Loopback only: this module hard-refuses to bind anything but 127.0.0.1.
 
 import { createServer } from 'node:http';
-import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { existsSync, mkdirSync } from 'node:fs';
+import { readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { WebSocketServer } from 'ws';
+import { makeStateStore } from './state.js';
 
 /** The only host this server will ever listen on. */
 export const LOOPBACK_HOST = '127.0.0.1';
@@ -23,6 +23,14 @@ const CONTENT_TYPES = {
   '.woff2': 'font/woff2',
 };
 
+const AUDIO_CONTENT_TYPES = {
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.m4a': 'audio/mp4',
+  '.webm': 'audio/webm',
+};
+
 /** Hard gate: anything but 127.0.0.1 is a programming error. Refuse it. */
 export function assertLoopback(host) {
   if (host !== LOOPBACK_HOST) {
@@ -30,18 +38,11 @@ export function assertLoopback(host) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Featured-comment relay (Phase C, task C3).
-//
-// The app page picks a chat comment to spotlight; the OBS widget route
-// shows it. OBS's embedded browser cannot share localStorage with the app
-// page, so the bridge relays the comment in memory instead: loopback only
-// by construction, no persistence, no sockets of its own.
-
 const FEATURED_USER_CAP = 80;
 const FEATURED_TEXT_CAP = 300;
-/** POST bodies are ~400 bytes legit; anything past 64 KiB is a runaway. */
 const FEATURED_BODY_CAP = 64 * 1024;
+const STATE_BODY_CAP = 512 * 1024;
+const SOUND_BODY_CAP = 5 * 1024 * 1024; // 5 MiB max per custom sound file
 
 /** Loopback origin check for browser-initiated requests. Allowed: no Origin
  *  header at all (curl, OBS's embedded browser, other local clients) and
@@ -54,16 +55,13 @@ export function originAllowed(req) {
   return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(String(o));
 }
 
+function hasBackstageHeader(req) {
+  return String((req && req.headers && req.headers['x-requested-with']) || '').toLowerCase() === 'backstage';
+}
+
 /**
  * One featured comment in memory. Pure — no sockets, no HTTP — so node
- * tests drive it directly; start() makes one instance per server. set()
- * clamps user to 80 chars and text to 300, stamps ts (ms epoch) and keeps
- * only the latest object; get() returns a copy of it or null; reset()
- * clears back to null.
- *
- * @returns {{ set: (user: unknown, text: unknown) => void,
- *             get: () => ({user: string, text: string, ts: number} | null),
- *             reset: () => void }}
+ * tests drive it directly; start() uses stateStore for the live server.
  */
 export function makeFeaturedStore() {
   let featured = null;
@@ -84,43 +82,84 @@ export function makeFeaturedStore() {
   };
 }
 
-/** Collect a request body as a utf8 string, rejecting over capBytes. */
-function readBody(req, capBytes) {
+/** Collect a request body as a Buffer, rejecting over capBytes. */
+function readBodyBuf(req, capBytes) {
   return new Promise((resolveBody, rejectBody) => {
     const chunks = [];
     let size = 0;
+    let failed = false;
     req.on('data', (chunk) => {
+      if (failed) return;
       size += chunk.length;
       if (size > capBytes) {
+        failed = true;
         rejectBody(new Error(`body exceeds ${capBytes} bytes`));
-        return; // rejected: keep draining, do not buffer more
+        return;
       }
       chunks.push(chunk);
     });
-    req.on('end', () => resolveBody(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', rejectBody);
+    req.on('end', () => {
+      if (!failed) resolveBody(Buffer.concat(chunks));
+    });
+    req.on('error', (err) => {
+      if (!failed) {
+        failed = true;
+        rejectBody(err);
+      }
+    });
   });
+}
+
+async function readBody(req, capBytes) {
+  return (await readBodyBuf(req, capBytes)).toString('utf8');
+}
+
+function sendJson(res, statusCode, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(statusCode, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+    'cache-control': 'no-store',
+  });
+  res.end(body);
+}
+
+function sendText(res, statusCode, text) {
+  res.writeHead(statusCode, { 'content-type': 'text/plain; charset=utf-8' });
+  res.end(text);
+}
+
+/** Sanitize a custom sound filename: safe lowercase slug + allowed audio extension. */
+export function sanitizeSoundFilename(rawName) {
+  const s = String(rawName || '').trim();
+  const ext = extname(s).toLowerCase();
+  if (!AUDIO_CONTENT_TYPES[ext]) return null;
+  const stem = s.slice(0, -ext.length)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  if (!stem) return null;
+  return { filename: stem + ext, id: stem, ext };
 }
 
 /**
  * Start the bridge server (loopback only).
- *
- * @param {object} opts
- * @param {string} opts.uiDir   directory holding the static UI files
- * @param {number} opts.port   port to listen on, on 127.0.0.1
- * @param {string} [opts.host] must be LOOPBACK_HOST (the default); anything
- *                             else throws 'refusing non-loopback bind'
- * @param {(ws: import('ws').WebSocket) => void} [opts.onClient]  called with each /events connection
- * @param {(action: object, ws: import('ws').WebSocket) => void} [opts.onAction]  called with each
- *                             JSON message a client sends, e.g. {do:'obs'|'keys', ...}
- * @returns {Promise<{server: import('node:http').Server, wss: WebSocketServer,
- *                    broadcast: (obj: object) => number, close: () => void}>}
- *          resolved once listening. `broadcast(obj)` JSON.stringifies obj and
- *          sends the string to every connected /events client (returns how
- *          many clients received it). `close()` drops all sockets and the
- *          HTTP listener.
  */
-export async function start({ uiDir, port, host = LOOPBACK_HOST, onClient, onAction, onShutdown } = {}) {
+export async function start({
+  uiDir,
+  port,
+  host = LOOPBACK_HOST,
+  stateStore,
+  sessionsDir,
+  soundsDir,
+  onClient,
+  onAction,
+  onShutdown,
+  onStatus,
+  onConnect,
+  onObs,
+} = {}) {
   assertLoopback(host);
   if (typeof uiDir !== 'string' || uiDir === '') throw new Error('start(): uiDir is required');
   const uiRoot = resolve(uiDir);
@@ -128,114 +167,256 @@ export async function start({ uiDir, port, host = LOOPBACK_HOST, onClient, onAct
     console.warn(`[server] ui dir does not exist yet: ${uiRoot} — serving 404s until the UI lands`);
   }
 
+  const store = stateStore || makeStateStore();
+  const sessRoot = sessionsDir ? resolve(sessionsDir) : null;
+  const soundRoot = soundsDir ? resolve(soundsDir) : null;
+
+  async function listSounds() {
+    if (!soundRoot || !existsSync(soundRoot)) return [];
+    const entries = await readdir(soundRoot, { withFileTypes: true });
+    const list = [];
+    for (const ent of entries) {
+      if (!ent.isFile()) continue;
+      const ext = extname(ent.name).toLowerCase();
+      if (!AUDIO_CONTENT_TYPES[ext]) continue;
+      const id = ent.name.slice(0, -ext.length);
+      list.push({ id, filename: ent.name, url: '/sounds/' + encodeURIComponent(ent.name) });
+    }
+    list.sort((a, b) => a.id.localeCompare(b.id));
+    return list;
+  }
+
+  async function listSessions() {
+    if (!sessRoot || !existsSync(sessRoot)) return [];
+    const entries = await readdir(sessRoot, { withFileTypes: true });
+    const list = [];
+    for (const ent of entries) {
+      if (!ent.isFile() || !ent.name.endsWith('.jsonl')) continue;
+      try {
+        const st = await stat(join(sessRoot, ent.name));
+        list.push({ name: ent.name, size: st.size, mtime: st.mtimeMs });
+      } catch {
+        // skip unreadable file
+      }
+    }
+    list.sort((a, b) => b.mtime - a.mtime);
+    return list.slice(0, 30);
+  }
+
   async function serveStatic(req, res) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
-      res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end('method not allowed');
-      return;
+      return sendText(res, 405, 'method not allowed');
     }
     let pathname;
     try {
       pathname = decodeURIComponent(new URL(req.url, `http://${host}:${port}`).pathname);
     } catch {
-      res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end('bad request');
-      return;
+      return sendText(res, 400, 'bad request');
     }
     const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-    // Path-traversal safe: resolve lexically, then require the result to stay
-    // inside uiRoot (rejects ../ escapes and absolute-form paths).
     const filePath = resolve(join(uiRoot, rel));
     if (filePath !== uiRoot && !filePath.startsWith(uiRoot + sep)) {
-      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end('not found');
-      return;
+      return sendText(res, 404, 'not found');
     }
     const type = CONTENT_TYPES[extname(filePath).toLowerCase()];
-    if (!type) {
-      // Unknown extension: refuse rather than guess.
-      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end('not found');
-      return;
-    }
+    if (!type) return sendText(res, 404, 'not found');
     let body;
     try {
       body = await readFile(filePath);
     } catch {
-      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end('not found');
-      return;
+      return sendText(res, 404, 'not found');
     }
     res.writeHead(200, { 'content-type': type, 'content-length': body.length });
     res.end(req.method === 'HEAD' ? undefined : body);
   }
 
-  // Per-server featured store; makeFeaturedStore itself stays exported
-  // for pure node tests.
-  const featured = makeFeaturedStore();
-
-  /**
-   * /featured: POST {user, text} stores one comment (204, no body); GET
-   * returns it as JSON, or 204 when nothing is stored. Routed before the
-   * static fallback; other methods get the usual 405.
-   */
   async function serveFeatured(req, res) {
     if (req.method === 'GET') {
-      const item = featured.get();
+      const item = store.getFeatured();
       if (!item) {
         res.writeHead(204);
         res.end();
         return;
       }
-      const body = JSON.stringify(item);
-      res.writeHead(200, {
-        'content-type': 'application/json; charset=utf-8',
-        'content-length': Buffer.byteLength(body),
-      });
-      res.end(body);
+      return sendJson(res, 200, item);
+    }
+    if (req.method === 'DELETE') {
+      if (!originAllowed(req)) return sendText(res, 403, 'forbidden origin');
+      store.clearFeatured();
+      broadcast({ type: 'featured', item: null, ts: Date.now() });
+      res.writeHead(204);
+      res.end();
       return;
     }
     if (req.method === 'POST') {
-      if (!originAllowed(req)) {
-        res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
-        res.end('forbidden origin');
-        return;
-      }
+      if (!originAllowed(req)) return sendText(res, 403, 'forbidden origin');
       let raw;
       try {
         raw = await readBody(req, FEATURED_BODY_CAP);
       } catch {
-        res.writeHead(413, { 'content-type': 'text/plain; charset=utf-8' });
-        res.end('payload too large');
-        return;
+        return sendText(res, 413, 'payload too large');
       }
       let body;
       try {
         body = JSON.parse(raw);
       } catch {
-        res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
-        res.end('bad request');
-        return;
+        return sendText(res, 400, 'bad request');
       }
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
-        res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
-        res.end('bad request');
-        return;
+        return sendText(res, 400, 'bad request');
       }
-      featured.set(body.user, body.text);
+      if (body.clear) {
+        store.clearFeatured();
+        broadcast({ type: 'featured', item: null, ts: Date.now() });
+      } else {
+        const item = store.setFeatured(body.user, body.text);
+        broadcast({ type: 'featured', item, ts: Date.now() });
+      }
       res.writeHead(204);
       res.end();
       return;
     }
-    res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8' });
-    res.end('method not allowed');
+    return sendText(res, 405, 'method not allowed');
   }
 
-  /**
-   * Route dispatch: /featured first, then the static file fallback. A URL
-   * too malformed to parse falls through to serveStatic, which answers
-   * with its own 400.
-   */
+  async function serveState(req, res) {
+    if (req.method === 'GET') {
+      return sendJson(res, 200, store.get());
+    }
+    if (req.method === 'POST') {
+      if (!originAllowed(req)) return sendText(res, 403, 'forbidden origin');
+      let raw;
+      try {
+        raw = await readBody(req, STATE_BODY_CAP);
+      } catch {
+        return sendText(res, 413, 'payload too large');
+      }
+      let body;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        return sendText(res, 400, 'bad request');
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return sendText(res, 400, 'bad request');
+      }
+      const next = store.patch(body);
+      broadcast({ type: 'state', state: next, ts: Date.now() });
+      return sendJson(res, 200, next);
+    }
+    return sendText(res, 405, 'method not allowed');
+  }
+
+  async function serveSoundStatic(req, res, filename) {
+    if (!soundRoot) return sendText(res, 404, 'not found');
+    if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, 'method not allowed');
+    const safe = sanitizeSoundFilename(filename);
+    if (!safe) return sendText(res, 404, 'not found');
+    const filePath = resolve(join(soundRoot, safe.filename));
+    if (!filePath.startsWith(soundRoot + sep)) return sendText(res, 404, 'not found');
+    let body;
+    try {
+      body = await readFile(filePath);
+    } catch {
+      return sendText(res, 404, 'not found');
+    }
+    res.writeHead(200, {
+      'content-type': AUDIO_CONTENT_TYPES[safe.ext],
+      'content-length': body.length,
+    });
+    res.end(req.method === 'HEAD' ? undefined : body);
+  }
+
+  async function serveApiSounds(req, res, rest) {
+    if (!soundRoot) return sendJson(res, 200, { sounds: [] });
+    if (req.method === 'GET' && !rest) {
+      return sendJson(res, 200, { sounds: await listSounds() });
+    }
+    if (req.method === 'POST' && !rest) {
+      if (!originAllowed(req) || !hasBackstageHeader(req)) return sendText(res, 403, 'forbidden');
+      const rawName = req.headers['x-sound-name'] || '';
+      const safe = sanitizeSoundFilename(rawName);
+      if (!safe) return sendText(res, 400, 'invalid sound filename (allowed: .mp3, .wav, .ogg, .m4a, .webm)');
+      let buf;
+      try {
+        buf = await readBodyBuf(req, SOUND_BODY_CAP);
+      } catch {
+        return sendText(res, 413, 'sound file too large (max 5 MiB)');
+      }
+      if (!buf.length) return sendText(res, 400, 'empty sound file');
+      mkdirSync(soundRoot, { recursive: true });
+      const filePath = resolve(join(soundRoot, safe.filename));
+      if (!filePath.startsWith(soundRoot + sep)) return sendText(res, 400, 'invalid path');
+      await writeFile(filePath, buf);
+      const sounds = await listSounds();
+      broadcast({ type: 'sounds-changed', sounds, ts: Date.now() });
+      return sendJson(res, 200, {
+        added: { id: safe.id, filename: safe.filename, url: '/sounds/' + encodeURIComponent(safe.filename) },
+        sounds,
+      });
+    }
+    if (req.method === 'DELETE' && rest) {
+      if (!originAllowed(req) || !hasBackstageHeader(req)) return sendText(res, 403, 'forbidden');
+      const safe = sanitizeSoundFilename(rest);
+      if (!safe) return sendText(res, 404, 'not found');
+      const filePath = resolve(join(soundRoot, safe.filename));
+      if (!filePath.startsWith(soundRoot + sep)) return sendText(res, 404, 'not found');
+      try {
+        await unlink(filePath);
+      } catch {
+        return sendText(res, 404, 'not found');
+      }
+      const sounds = await listSounds();
+      broadcast({ type: 'sounds-changed', sounds, ts: Date.now() });
+      return sendJson(res, 200, { sounds });
+    }
+    return sendText(res, 405, 'method not allowed');
+  }
+
+  async function serveApiSessions(req, res, rest) {
+    if (req.method !== 'GET') return sendText(res, 405, 'method not allowed');
+    if (!sessRoot) return sendJson(res, 200, { sessions: [] });
+    if (!rest) {
+      return sendJson(res, 200, { sessions: await listSessions() });
+    }
+    if (!/^[a-z0-9._-]+\.jsonl$/i.test(rest)) return sendText(res, 404, 'not found');
+    const filePath = resolve(join(sessRoot, rest));
+    if (!filePath.startsWith(sessRoot + sep)) return sendText(res, 404, 'not found');
+    try {
+      const body = await readFile(filePath);
+      res.writeHead(200, {
+        'content-type': 'application/x-ndjson; charset=utf-8',
+        'content-length': body.length,
+        'cache-control': 'no-store',
+      });
+      res.end(body);
+    } catch {
+      sendText(res, 404, 'not found');
+    }
+  }
+
+  async function serveControlJson(req, res, handler) {
+    if (req.method !== 'POST') return sendText(res, 405, 'method not allowed');
+    if (!originAllowed(req) || !hasBackstageHeader(req)) return sendText(res, 403, 'forbidden');
+    if (typeof handler !== 'function') return sendText(res, 501, 'not configured');
+    let raw;
+    try {
+      raw = await readBody(req, FEATURED_BODY_CAP);
+    } catch {
+      return sendText(res, 413, 'payload too large');
+    }
+    let body = {};
+    if (raw.trim()) {
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        return sendText(res, 400, 'bad request');
+      }
+    }
+    const result = await handler(body);
+    return sendJson(res, 200, result || { ok: true });
+  }
+
   async function dispatch(req, res) {
     let pathname = null;
     try {
@@ -243,30 +424,38 @@ export async function start({ uiDir, port, host = LOOPBACK_HOST, onClient, onAct
     } catch {
       // serveStatic re-parses and answers 400 itself.
     }
-    // POST /shutdown: the UI's stop button. Two gates: a loopback origin
-    // (originAllowed) AND the X-Requested-With header — a custom header
-    // forces a CORS preflight on any foreign page, and this server never
-    // answers preflights, so a website in another tab cannot fire this.
-    // The 204 is sent before onShutdown() so the UI sees it land.
+
     if (pathname === '/shutdown') {
-      if (req.method !== 'POST') {
-        res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8' });
-        res.end('method not allowed');
-        return;
-      }
-      if (!originAllowed(req) ||
-          String(req.headers['x-requested-with'] || '').toLowerCase() !== 'backstage') {
-        res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
-        res.end('forbidden');
-        return;
-      }
+      if (req.method !== 'POST') return sendText(res, 405, 'method not allowed');
+      if (!originAllowed(req) || !hasBackstageHeader(req)) return sendText(res, 403, 'forbidden');
       res.writeHead(204);
       res.end();
       if (typeof onShutdown === 'function') onShutdown();
       return;
     }
-    if (pathname === '/featured') await serveFeatured(req, res);
-    else await serveStatic(req, res);
+    if (pathname === '/featured') return serveFeatured(req, res);
+    if (pathname === '/state') return serveState(req, res);
+    if (pathname === '/api/status') {
+      if (req.method !== 'GET') return sendText(res, 405, 'method not allowed');
+      const info = typeof onStatus === 'function' ? await onStatus() : {};
+      const sounds = await listSounds();
+      const sessions = await listSessions();
+      return sendJson(res, 200, { ...info, sounds, sessions, state: store.get() });
+    }
+    if (pathname === '/api/connect') return serveControlJson(req, res, onConnect);
+    if (pathname === '/api/obs') return serveControlJson(req, res, onObs);
+    if (pathname === '/api/sounds') return serveApiSounds(req, res, '');
+    if (pathname && pathname.startsWith('/api/sounds/')) {
+      return serveApiSounds(req, res, pathname.slice('/api/sounds/'.length));
+    }
+    if (pathname && pathname.startsWith('/sounds/')) {
+      return serveSoundStatic(req, res, pathname.slice('/sounds/'.length));
+    }
+    if (pathname === '/api/sessions') return serveApiSessions(req, res, '');
+    if (pathname && pathname.startsWith('/api/sessions/')) {
+      return serveApiSessions(req, res, pathname.slice('/api/sessions/'.length));
+    }
+    return serveStatic(req, res);
   }
 
   const httpServer = createServer((req, res) => {
@@ -279,9 +468,6 @@ export async function start({ uiDir, port, host = LOOPBACK_HOST, onClient, onAct
     });
   });
 
-  // /events WebSocket on the same HTTP server. verifyClient runs the same
-  // loopback origin rule as the HTTP routes: a page on another site must
-  // not be able to open a socket into your stream events.
   const wss = new WebSocketServer({
     server: httpServer,
     path: '/events',
@@ -291,12 +477,15 @@ export async function start({ uiDir, port, host = LOOPBACK_HOST, onClient, onAct
 
   wss.on('connection', (ws) => {
     clients.add(ws);
+    // Immediately hydrate every newly connected client (including OBS browser
+    // sources) with the latest synced state.
+    ws.send(JSON.stringify({ type: 'state', state: store.get(), ts: Date.now() }));
     ws.on('message', (data) => {
       let action;
       try {
         action = JSON.parse(typeof data === 'string' ? data : data.toString('utf8'));
       } catch {
-        return; // frames that are not valid JSON are ignored
+        return;
       }
       if (action && typeof action === 'object' && typeof onAction === 'function') {
         onAction(action, ws);
@@ -307,7 +496,6 @@ export async function start({ uiDir, port, host = LOOPBACK_HOST, onClient, onAct
     if (typeof onClient === 'function') onClient(ws);
   });
 
-  /** broadcast(obj): one-line JSON string to every connected /events client. */
   function broadcast(obj) {
     const line = typeof obj === 'string' ? obj : JSON.stringify(obj);
     let sent = 0;
@@ -336,5 +524,5 @@ export async function start({ uiDir, port, host = LOOPBACK_HOST, onClient, onAct
     });
   });
 
-  return { server: httpServer, wss, broadcast, close };
+  return { server: httpServer, wss, broadcast, close, stateStore: store };
 }

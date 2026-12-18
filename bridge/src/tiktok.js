@@ -34,5 +34,13 @@ export function connect(handle, { emit, status, signApiKey } = {}) {
       emit({ type: 'system', text: 'reconnecting', ts: now() });
     });
   }
-  return conn.connect().then(state => { status?.('connected'); return state; });
+  return conn.connect().then(state => {
+    status?.('connected');
+    return {
+      ...state,
+      disconnect() {
+        try { conn.disconnect(); } catch { /* ignore */ }
+      },
+    };
+  });
 }

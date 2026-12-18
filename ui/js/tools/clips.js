@@ -32,6 +32,7 @@ const state = {
   events: [],       // parsed session log
   baseTs: null,     // ts of the session's first event
   offset: null,     // alignment offset once ALIGN has run
+  moments: [],      // last scored moments (rendered onto the visual spike bar)
   lastGen: { bat: null, sh: null }, // text of the last GENERATE
 };
 
@@ -70,6 +71,20 @@ const CSS = `
 .cl-btn.cl-primary:hover { color: #fff; }
 .cl-time { font-variant-numeric: tabular-nums; font-size: 12.5px; color: var(--muted); }
 .cl-scrub { width: 100%; accent-color: var(--accent); }
+.cl-spikes-wrap {
+  position: relative; height: 42px; margin: 4px 0 4px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+  overflow: hidden; cursor: pointer;
+}
+.cl-spikes-canvas { display: block; width: 100%; height: 100%; }
+.cl-spikes-hint {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 11px; color: var(--muted); pointer-events: none;
+}
+.cl-sess-select {
+  background: var(--bg); color: var(--text); border: 1px solid var(--border);
+  border-radius: 6px; padding: 5px 8px; font: inherit; font-size: 12.5px;
+}
 .cl-inline > label { font-size: 11.5px; color: var(--muted); }
 .cl-pad { accent-color: var(--accent); }
 .cl-pend { font-size: 12px; color: var(--ok); }
@@ -193,6 +208,14 @@ function buildClips(panel) {
   videoWrap.appendChild(emptyHint);
   secRec.appendChild(videoWrap);
 
+  const spikesWrap = el('div', 'cl-spikes-wrap');
+  spikesWrap.title = 'Session hype-spike waveform — click anywhere to seek';
+  const spikesCanvas = document.createElement('canvas');
+  spikesCanvas.className = 'cl-spikes-canvas';
+  const spikesHint = el('div', 'cl-spikes-hint', 'Load a session log below to plot diamond & chat hype spikes on the timeline');
+  spikesWrap.append(spikesCanvas, spikesHint);
+  secRec.appendChild(spikesWrap);
+
   const scrub = document.createElement('input');
   scrub.id = 'cl-scrub';
   scrub.type = 'range';
@@ -294,6 +317,76 @@ function buildClips(panel) {
     setStatus('recording loaded: ' + formatTC(0) + ' to ' + formatTC(state.duration));
   });
 
+  function drawSpikes() {
+    const w = Math.max(300, spikesWrap.clientWidth || 640);
+    const h = 42;
+    if (spikesCanvas.width !== w || spikesCanvas.height !== h) {
+      spikesCanvas.width = w;
+      spikesCanvas.height = h;
+    }
+    const ctx = spikesCanvas.getContext('2d');
+    ctx.clearRect(0, 0, w, h);
+
+    const hasEvents = state.events.length > 0 && state.baseTs != null;
+    spikesHint.style.display = hasEvents ? 'none' : '';
+    if (!hasEvents) return;
+
+    const lastTs = state.events[state.events.length - 1].ts;
+    const sessDur = Math.max(1, (lastTs - state.baseTs) / 1000);
+    const totalDur = state.duration > 0 ? state.duration : sessDur;
+    const offset = state.offset != null ? state.offset : 0;
+
+    // Bin events into 96 visual bars
+    const bins = 96;
+    const scores = new Array(bins).fill(0);
+    for (const ev of state.events) {
+      const t = (ev.ts - state.baseTs) / 1000 - offset;
+      if (t < 0 || t > totalDur) continue;
+      const b = Math.min(bins - 1, Math.floor((t / totalDur) * bins));
+      let weight = 1;
+      if (ev.type === 'gift') weight = 6 + Math.min(40, (Number(ev.diamonds) || 0) * 0.5);
+      else if (ev.type === 'comment') weight = 3;
+      else if (ev.type === 'follow' || ev.type === 'share') weight = 4;
+      scores[b] += weight;
+    }
+    const maxS = Math.max(1, ...scores);
+    const barW = w / bins;
+    for (let i = 0; i < bins; i++) {
+      if (scores[i] <= 0) continue;
+      const norm = scores[i] / maxS;
+      const bh = Math.max(3, norm * (h - 6));
+      ctx.fillStyle = norm > 0.65 ? '#e63946' : norm > 0.3 ? '#ffd166' : 'rgba(154,154,162,0.55)';
+      ctx.fillRect(i * barW + 1, h - bh, Math.max(1, barW - 2), bh);
+    }
+
+    // Highlight scored top moments
+    for (const m of state.moments || []) {
+      const x0 = Math.max(0, (m.startSec / totalDur) * w);
+      const x1 = Math.min(w, (m.endSec / totalDur) * w);
+      if (x1 > x0) {
+        ctx.fillStyle = 'rgba(230, 57, 70, 0.22)';
+        ctx.fillRect(x0, 0, Math.max(2, x1 - x0), h);
+      }
+    }
+
+    // Draw playhead line when video is loaded
+    if (state.duration > 0) {
+      const px = Math.max(0, Math.min(w, ((video.currentTime || 0) / state.duration) * w));
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(px - 1, 0, 2, h);
+    }
+  }
+
+  spikesWrap.addEventListener('click', (e) => {
+    if (!state.duration && !state.events.length) return;
+    const rect = spikesWrap.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    if (state.duration > 0 && video.src) {
+      video.currentTime = frac * state.duration;
+      syncTimeDisplay();
+    }
+  });
+
   function syncTimeDisplay() {
     const cur = formatTC(video.currentTime || 0);
     const dur = formatTC(state.duration || video.duration || 0);
@@ -302,6 +395,7 @@ function buildClips(panel) {
     if (state.duration && !seekDrag) {
       scrub.value = String(Math.round((video.currentTime / state.duration) * 1000));
     }
+    drawSpikes();
   }
 
   let seekDrag = false;
@@ -481,12 +575,20 @@ function buildClips(panel) {
   secAuto.appendChild(el('div', 'cl-section-label', 'AUTO-MARK (FROM SESSION LOG)'));
   root.appendChild(secAuto);
 
+  const logRow = el('div', 'cl-row-line');
+  const sessSelect = document.createElement('select');
+  sessSelect.className = 'cl-sess-select';
+  sessSelect.innerHTML = '<option value="">— pick a recent bridge session —</option>';
+  const loadSessBtn = btn('cl-btn', 'LOAD SESSION', () => {
+    if (sessSelect.value) loadSessionFromBridge(sessSelect.value);
+  }, 'load selected session log straight from the bridge');
   const logInput = document.createElement('input');
   logInput.id = 'cl-log';
   logInput.type = 'file';
   logInput.accept = '.jsonl,.json,.txt';
   logInput.className = 'cl-file';
-  secAuto.appendChild(logInput);
+  logRow.append(sessSelect, loadSessBtn, logInput);
+  secAuto.appendChild(logRow);
 
   const alignLine = el('div', 'cl-row-line');
   alignLine.style.marginTop = '8px';
@@ -522,25 +624,64 @@ function buildClips(panel) {
     autoStatus.className = 'cl-status' + (cls ? ' ' + cls : '');
   }
 
+  function ingestSessionText(text, labelName) {
+    state.events = parseSession(text);
+    state.baseTs = state.events.length ? state.events[0].ts : null;
+    state.offset = null;
+    state.moments = [];
+    if (!state.events.length) {
+      setAuto('no usable events in ' + labelName + ' (needs one JSON object per line)', 'err');
+      drawSpikes();
+      return;
+    }
+    setAuto(
+      state.events.length + ' events loaded from ' + labelName +
+      '. Hype spikes plotted above — hit FIND MOMENTS or ALIGN with a flash timecode.',
+    );
+    doFind();
+    drawSpikes();
+  }
+
+  async function loadSessionFromBridge(filename) {
+    try {
+      const r = await fetch('/api/sessions/' + encodeURIComponent(filename));
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      ingestSessionText(await r.text(), filename);
+    } catch (err) {
+      setAuto('could not load ' + filename + ': ' + err.message, 'err');
+    }
+  }
+
+  // Populate recent bridge sessions dropdown & honor ?session= query param
+  if (location.protocol === 'http:' || location.protocol === 'https:') {
+    fetch('/api/sessions')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data || !Array.isArray(data.sessions)) return;
+        for (const s of data.sessions) {
+          const o = document.createElement('option');
+          o.value = s.name;
+          o.textContent = s.name + ' (' + Math.max(1, Math.round((s.size || 0) / 1024)) + ' KB)';
+          sessSelect.appendChild(o);
+        }
+        const q = location.hash.indexOf('?') >= 0 ? new URLSearchParams(location.hash.slice(location.hash.indexOf('?'))) : null;
+        const wanted = q ? q.get('session') : null;
+        if (wanted) {
+          sessSelect.value = wanted;
+          loadSessionFromBridge(wanted);
+        }
+      })
+      .catch(() => {});
+  }
+
   logInput.addEventListener('change', async () => {
     const file = logInput.files && logInput.files[0];
     if (!file) return;
     try {
-      const text = await file.text();
-      state.events = parseSession(text);
+      ingestSessionText(await file.text(), file.name);
     } catch {
-      state.events = [];
+      ingestSessionText('', file.name);
     }
-    state.baseTs = state.events.length ? state.events[0].ts : null;
-    state.offset = null;
-    if (!state.events.length) {
-      setAuto('no usable events in ' + file.name + ' (needs one JSON object per line)', 'err');
-      return;
-    }
-    setAuto(
-      state.events.length + ' events loaded from ' + file.name +
-      '. Scrub the recording to the flash from stream start, type its timecode and ALIGN.',
-    );
   });
 
   function flashEvent() {
@@ -565,6 +706,7 @@ function buildClips(panel) {
       return;
     }
     state.offset = computeOffset(flash.ts, state.baseTs, v);
+    drawSpikes();
     setAuto(
       'aligned: flash (session ' + formatTC((flash.ts - state.baseTs) / 1000) +
       ') sits at video ' + formatTC(v) + ', offset ' +
@@ -585,6 +727,8 @@ function buildClips(panel) {
       baseTs: state.baseTs,
       offsetSec: aligned ? state.offset : 0,
     });
+    state.moments = moments;
+    drawSpikes();
     momentBox.textContent = '';
     if (!moments.length) {
       const empty = el('div', 'cl-empty', 'no moments scored: this log has no gifts, follows, shares or comment spikes');

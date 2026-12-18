@@ -110,5 +110,33 @@ export function buildWidgetUrl(base, opts) {
 
   if (GAMES.includes(o.game)) parts.push(`game=${o.game}`);
 
+  if (o.layout === 'vertical') parts.push('layout=vertical');
+  if (o.safezone === true) parts.push('safezone=1');
+
   return parts.length > 0 ? `${base}?${parts.join('&')}` : base;
+}
+
+/**
+ * Extended parser for overlay-live: includes layout ('horizontal' | 'vertical')
+ * and safezone (boolean) alongside the core parseWidgetUrl contract.
+ * @param {string} search
+ */
+export function parseOverlayOptions(search) {
+  const core = parseWidgetUrl(search);
+  let layout = 'horizontal';
+  let safezone = false;
+  try {
+    let q = typeof search === 'string' ? search : '';
+    const qAt = q.indexOf('?');
+    if (qAt > 0) q = q.slice(qAt);
+    const hashAt = q.indexOf('#');
+    if (hashAt !== -1) q = q.slice(0, hashAt);
+    const params = new URLSearchParams(q);
+    if (params.get('layout') === 'vertical') layout = 'vertical';
+    const sz = params.get('safezone');
+    if (sz === '1' || sz === 'true') safezone = true;
+  } catch {
+    // keep defaults
+  }
+  return { ...core, layout, safezone };
 }
