@@ -40,10 +40,10 @@ function ensureStyles() {
   .ed-main { grid-template-columns: 1fr; }
   .ed-center { order: -1; }
 }
-.ed-col { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px 14px; min-width: 0; }
+.ed-col { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 13px 15px 15px; min-width: 0; box-shadow: var(--card-shadow); }
 .ed-center { display: flex; flex-direction: column; min-width: 0; }
 .ed-section-label {
-  font-size: 10px; font-weight: 600; letter-spacing: 0.12em;
+  font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.14em;
   color: var(--muted); margin: 0 0 8px; text-transform: uppercase;
 }
 .ed-col .ed-section-label + .ed-section-label,
@@ -83,11 +83,16 @@ function ensureStyles() {
   border-radius: 6px; padding: 4px 8px; font: inherit; font-size: 12.5px; width: 130px;
 }
 .ed-stage-outer {
-  display: flex; justify-content: center; margin-bottom: 10px;
+  display: flex; justify-content: center; margin-bottom: 12px;
+  padding: 14px; border-radius: 10px; border: 1px solid var(--border);
+  background-color: #090a0e;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.085) 1px, transparent 1px);
+  background-size: 16px 16px;
 }
 .ed-stage-wrap {
   position: relative; overflow: hidden; width: 100%;
-  border: 1px solid var(--border); border-radius: 8px; background: #000;
+  border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; background: #000;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
 }
 .ed-stage-wrap.vertical { max-width: 340px; }
 .ed-stage { transform-origin: 0 0; background: #000; cursor: crosshair; }
@@ -531,6 +536,12 @@ export function mountLayerEditor(panel, opts) {
     }
 
     if (l.type === 'text') {
+      selectRow(
+        'font',
+        ['Montserrat', 'Anton', 'Bebas Neue', 'Bangers', 'Space Grotesk', 'Oswald', 'Permanent Marker'],
+        l.font || 'Montserrat',
+        (v) => { l.font = v; },
+      );
       selectRow('align', ['left', 'center', 'right'], l.align ?? 'center', (v) => { l.align = v; });
       rangeRow('size', 'size', 0.01, 0.3, 0.005, 0.08);
       selectRow('weight', [400, 700, 900], l.weight ?? 900, (v) => { l.weight = Number(v); });

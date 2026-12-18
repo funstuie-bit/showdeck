@@ -50,7 +50,8 @@ export function renderCanvas(layers, { w, h, brand }, canvas) {
         ctx.fill();
       }
 
-      ctx.font = `${l.weight ?? 900} ${size}px 'Arial Black', Impact, system-ui, sans-serif`;
+      const fam = l.font ? `'${l.font}', 'Montserrat', 'Arial Black', sans-serif` : "'Montserrat', 'Space Grotesk', 'Arial Black', Impact, sans-serif";
+      ctx.font = `${l.weight ?? 900} ${size}px ${fam}`;
       ctx.textAlign = l.align ?? 'center';
       ctx.textBaseline = 'middle';
       const lines = resolveText(l.text, brand).split('\n');
@@ -99,6 +100,9 @@ export function renderCanvas(layers, { w, h, brand }, canvas) {
 // Renders at design size, triggers a PNG download, resolves with the Blob.
 export async function exportPNG(layers, opts, filename) {
   await imagesReady(layers);
+  if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
+    try { await document.fonts.ready; } catch { /* ignore */ }
+  }
   const c = document.createElement('canvas');
   renderCanvas(layers, opts, c);
   const name = filename.endsWith('.png') ? filename : filename + '.png';

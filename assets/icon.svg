@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#191c26"/>
+      <stop offset="55%" stop-color="#0f1118"/>
+      <stop offset="100%" stop-color="#090a0e"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="72%" cy="72%" r="48%">
+      <stop offset="0%" stop-color="#e63946" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#e63946" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="topGlow" cx="24%" cy="14%" r="52%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.04"/>
+    </linearGradient>
+    <filter id="redGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="24" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- macOS squircle tile -->
+  <rect x="64" y="64" width="896" height="896" rx="212" fill="url(#bg)"/>
+  <rect x="64" y="64" width="896" height="896" rx="212" fill="url(#glow)"/>
+  <rect x="64" y="64" width="896" height="896" rx="212" fill="url(#topGlow)"/>
+  <rect x="70" y="70" width="884" height="884" rx="206" fill="none" stroke="url(#rim)" stroke-width="10"/>
+
+  <!-- Subtle broadcast signal arcs top-right -->
+  <g fill="none" stroke="#e63946" stroke-linecap="round" opacity="0.72">
+    <path d="M 672 246 A 118 118 0 0 1 778 352" stroke-width="20"/>
+    <path d="M 700 186 A 188 188 0 0 1 838 324" stroke-width="18" opacity="0.48"/>
+  </g>
+
+  <!-- Geometric bold B monogram -->
+  <path fill="#ffffff" d="
+    M 236 270
+    L 484 270
+    C 590 270 652 322 652 406
+    C 652 462 618 504 562 520
+    C 632 536 674 584 674 654
+    C 674 748 602 802 486 802
+    L 236 802
+    Z
+    M 358 370
+    L 358 482
+    L 468 482
+    C 514 482 540 462 540 426
+    C 540 390 514 370 468 370
+    Z
+    M 358 574
+    L 358 700
+    L 478 700
+    C 528 700 556 678 556 637
+    C 556 596 528 574 478 574
+    Z
+  "/>
+
+  <!-- Glowing ON AIR dot -->
+  <circle cx="754" cy="726" r="76" fill="#e63946" filter="url(#redGlow)"/>
+  <circle cx="754" cy="726" r="64" fill="#ff4d5a"/>
+  <circle cx="734" cy="706" r="18" fill="#ffffff" opacity="0.38"/>
+</svg>

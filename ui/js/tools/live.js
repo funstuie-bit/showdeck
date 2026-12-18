@@ -63,10 +63,11 @@ function ensureStyles() {
 
 .live-card {
   background: var(--panel); border: 1px solid var(--border);
-  border-radius: 10px; padding: 14px 16px; margin: 0 0 16px;
+  border-radius: 12px; padding: 15px 17px; margin: 0 0 16px;
+  box-shadow: var(--card-shadow);
 }
 .live-section-title {
-  font-size: 10.5px; font-weight: 600; letter-spacing: 0.11em;
+  font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.13em;
   text-transform: uppercase; color: var(--muted); margin: 0 0 10px;
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
@@ -92,18 +93,33 @@ function ensureStyles() {
 .live-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin: 0 0 16px; }
 .live-stat {
   background: var(--panel); border: 1px solid var(--border);
-  border-radius: 10px; padding: 10px 14px;
+  border-radius: 12px; padding: 12px 15px; box-shadow: var(--card-shadow);
+  position: relative; overflow: hidden;
 }
-.live-stat .k { font-size: 10.5px; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); }
-.live-stat .v { font-size: 22px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.live-stat::before {
+  content: ''; position: absolute; left: 0; top: 0; right: 0; height: 2px;
+  background: linear-gradient(90deg, var(--accent), transparent 85%); opacity: 0.65;
+}
+.live-stat .k { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.live-stat .v { font-family: var(--font-mono); font-size: 24px; font-weight: 700; color: #ffffff; font-variant-numeric: tabular-nums; margin-top: 2px; }
 
 .live-goal-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
-.live-goal-head input { width: 96px; }
+.live-goal-head input { width: 96px; font-family: var(--font-mono); }
 .live-goal-track {
-  height: 16px; background: var(--panel-2); border: 1px solid var(--border);
+  height: 18px; background: var(--bg); border: 1px solid var(--border);
   border-radius: 999px; overflow: hidden;
 }
-.live-goal-fill { height: 100%; width: 0%; border-radius: 999px; transition: width 0.35s ease; }
+.live-goal-fill {
+  height: 100%; width: 0%; border-radius: 999px; position: relative;
+  transition: width 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+  background-image: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.22) 50%, rgba(255,255,255,0) 100%);
+  background-size: 220% 100%;
+  animation: live-sheen 2.8s linear infinite;
+}
+@keyframes live-sheen {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
 
 .live-highlights {
   display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center;
@@ -143,17 +159,32 @@ function ensureStyles() {
 .ev-system  { color: #888; }
 
 .live-soundboard-grid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 9px;
 }
 .live-pad {
   position: relative; display: flex; flex-direction: column; align-items: flex-start;
-  gap: 2px; background: var(--panel-2); border: 1px solid var(--border);
-  border-radius: 8px; padding: 10px 10px 8px; color: var(--text);
+  justify-content: space-between; min-height: 68px; overflow: hidden;
+  background: linear-gradient(180deg, #1f2330, #161923);
+  border: 1px solid var(--border); border-top: 3px solid var(--pad-color, var(--accent));
+  border-radius: 10px; padding: 10px 11px 9px; color: #ffffff;
   cursor: pointer; font: inherit; text-align: left;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.06), 0 4px 12px rgba(0,0,0,0.28);
+  transition: transform 0.08s ease, box-shadow 0.14s ease, border-color 0.14s ease;
 }
-.live-pad:hover { border-color: var(--accent); background: var(--accent-dim); }
-.live-pad-name { font-size: 12.5px; font-weight: 700; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.live-pad-key { font-size: 10px; color: var(--muted); }
+.live-pad:hover {
+  border-color: var(--pad-color, var(--accent));
+  box-shadow: 0 0 18px rgba(230, 57, 70, 0.22), 0 4px 12px rgba(0,0,0,0.35);
+}
+.live-pad:active, .live-pad.fired {
+  transform: scale(0.95);
+  box-shadow: 0 0 0 2px var(--pad-color, var(--accent)), inset 0 0 18px rgba(255,255,255,0.14);
+}
+.live-pad-name { font-family: var(--font-display); font-size: 13px; font-weight: 700; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-pad-key {
+  font-family: var(--font-mono); font-size: 9.5px; color: var(--muted);
+  background: rgba(0,0,0,0.35); border: 1px solid var(--border); border-radius: 4px;
+  padding: 1px 5px;
+}
 .live-pad-del {
   position: absolute; top: 4px; right: 4px; background: none; border: none;
   color: var(--muted); font-size: 11px; cursor: pointer; padding: 1px 4px; border-radius: 4px;
@@ -1048,22 +1079,26 @@ registerTool('live', {
 
     function renderSoundboard() {
       sbGrid.replaceChildren();
+      const PAD_COLORS = ['#e63946', '#f5b942', '#3dd68c', '#38bdf8', '#a855f7', '#ec4899', '#fb923c', '#2dd4bf', '#60a5fa'];
       const ids = sounds.listIds();
       const customMap = new Map(sounds.getCustom().map((c) => [c.id, c]));
       ids.forEach((id, idx) => {
         const pad = document.createElement('button');
         pad.type = 'button';
         pad.className = 'live-pad';
+        pad.style.setProperty('--pad-color', PAD_COLORS[idx % PAD_COLORS.length]);
         const nm = document.createElement('span');
         nm.className = 'live-pad-name';
-        nm.textContent = '▶ ' + id;
+        nm.textContent = id;
         const hk = document.createElement('span');
         hk.className = 'live-pad-key';
-        hk.textContent = idx < 9 ? 'key ' + (idx + 1) : 'click to play';
+        hk.textContent = idx < 9 ? 'KEY ' + (idx + 1) : 'PLAY';
         pad.append(nm, hk);
         pad.addEventListener('click', () => {
           sounds.unlock();
           sounds.play(id, 1);
+          pad.classList.add('fired');
+          setTimeout(() => pad.classList.remove('fired'), 180);
         });
         const custom = customMap.get(id);
         if (custom) {
@@ -1187,7 +1222,7 @@ registerTool('live', {
 
     function renderAll() {
       const accent = getBrand().accent || '#e63946';
-      fill.style.background = accent;
+      fill.style.backgroundColor = accent;
       alertBanner.style.color = accent;
 
       const st = getBridgeStatus();

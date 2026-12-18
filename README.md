@@ -1,10 +1,18 @@
 # BACKSTAGE
 
-A local-first creator toolkit for live streamers: brand kit, overlays, scenes,
-thumbnails, a persistent live control panel wired to TikTok LIVE & OBS,
-physics-powered stream mini-games, a spike-scoring clip planner, post checker,
-content calendar, and port-safety tools. Everything runs on your machine. No
-account, no cloud, no telemetry.
+<p align="left">
+  <img src="assets/icon-512.png" alt="BACKSTAGE App Icon" width="76" align="left" hspace="14">
+  <strong>Local-first creator studio for live streamers.</strong><br>
+  Brand kit, overlays, scenes, thumbnails, a persistent live control panel wired to TikTok LIVE &amp; OBS, 2D-physics stream mini-games, a spike-scoring clip planner, post checker, content calendar, and port-safety tools. Everything runs on your machine. No account, no cloud, no telemetry.
+</p>
+
+<br clear="left"/>
+
+## Install (No Terminal Needed)
+
+* **macOS (Apple Silicon & Intel):** Download the latest `.dmg` from [**GitHub Releases**](https://github.com/funstuie-bit/backstage/releases), drag **BACKSTAGE.app** into **Applications**, and double-click. *(First launch before Apple notarization: right-click → Open once.)*
+* **Windows:** Download the latest `BACKSTAGE-*-windows-x64.zip` from [**GitHub Releases**](https://github.com/funstuie-bit/backstage/releases), unzip, and double-click `Start BACKSTAGE.bat`.
+* **Homebrew (macOS):** Formula ready at [packaging/homebrew/backstage.rb](packaging/homebrew/backstage.rb) — see [docs/INSTALL-AND-SIGNING.md](docs/INSTALL-AND-SIGNING.md) for releasing & Apple Developer notarization.
 
 ## Screenshots
 
@@ -28,14 +36,11 @@ account, no cloud, no telemetry.
   <img src="docs/screenshots/overlay-vertical-tiktok.png" alt="BACKSTAGE 9:16 Vertical TikTok OBS Overlay" width="360">
 </p>
 
-## Quickstart
+## Run from Source (Dev Quickstart)
 
-Needs Node 20+ or Bun (`bun.sh`). Install bridge dependencies once and start:
+Works with Node 20+ or Bun (`bun.sh`):
 
-    cd bridge && npm install && cd ..
-    node bridge/src/index.js --mock
-
-(Or `./scripts/start.sh --mock` if Bun is installed.)
+    ./scripts/start.sh --mock
 
 Open http://127.0.0.1:7777. The mock bridge serves the UI and fakes a live
 event stream, so you can rehearse overlays, rules, sounds, and games without

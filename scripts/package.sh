@@ -1,148 +1,163 @@
 #!/bin/sh
-# BACKSTAGE packager.
-# Builds a shareable zip: the full app folder plus a single-file bridge
-# executable for the machine you package on.
+# BACKSTAGE packager — builds self-contained installers for non-tech creators.
 #
-# Usage:  sh scripts/package.sh [version]     (default: dev)
-# Output: dist/backstage-<version>-<os>-<arch>.zip
+# Usage:
+#   sh scripts/package.sh [version] [target-arch]
 #
-# Cross-compile the bridge for other systems with:
-#   bun build --compile bridge/src/index.js --target=bun-linux-x64  --outfile dist/backstage-linux-x64
-#   bun build --compile bridge/src/index.js --target=bun-windows-x64 --outfile dist/backstage-windows-x64.exe
-# (same caveat: review a build you cannot run. Everything else in the zip is
-# plain text you can read.)
+# Examples:
+#   sh scripts/package.sh 0.4.0              # native arch for this machine
+#   sh scripts/package.sh 0.4.0 arm64        # macOS Apple Silicon .dmg + .zip
+#   sh scripts/package.sh 0.4.0 x64          # macOS Intel .dmg + .zip
+#
+# Optional Apple Developer signing & notarization (macOS):
+#   APPLE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+#   APPLE_NOTARY_PROFILE="backstage-notary" \
+#     sh scripts/package.sh 0.4.0
 
 set -e
 cd "$(dirname "$0")/.."
 
-VERSION="${1:-dev}"
+VERSION="${1:-0.4.0}"
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
-ARCH=$(uname -m)
-[ "$ARCH" = "arm64" ] || [ "$ARCH" = "aarch64" ] && ARCH="arm64"
+RAW_ARCH="${2:-$(uname -m)}"
+case "$RAW_ARCH" in
+  arm64|aarch64) ARCH="arm64" ;;
+  x86_64|x64|amd64) ARCH="x64" ;;
+  *) ARCH="$RAW_ARCH" ;;
+esac
 
-STAGE="dist/stage/backstage-$VERSION"
-OUT="dist/backstage-$VERSION-$OS-$ARCH.zip"
-
+mkdir -p dist
+STAGE="dist/stage/backstage-$VERSION-$OS-$ARCH"
 rm -rf "$STAGE"
-mkdir -p "$STAGE" dist
+mkdir -p "$STAGE"
 
-# -- the app folder, verbatim except junk ------------------------------------
-rsync -a --delete \
-  --exclude 'node_modules' \
-  --exclude 'sessions' \
-  --exclude 'dist' \
-  --exclude '*.log' \
-  --exclude 'backstage-safety-report.html' \
-  --exclude '.DS_Store' \
-  --exclude '.git' \
-  --exclude '.*.bun-build' \
-  --exclude '.gitignore' \
-  ./ "$STAGE/"
-
-mkdir -p "$STAGE/sessions"
-
-# -- single-file bridge executable for this machine ---------------------------
-if command -v bun >/dev/null 2>&1; then
-  echo "compiling bridge executable (bun, $OS-$ARCH)..."
-  ( cd bridge && bun install --silent )
-  bun build --compile bridge/src/index.js "--target=bun-$OS-$ARCH" \
-    --outfile "$STAGE/backstage-$OS-$ARCH"
-  echo "compiled: $STAGE/backstage-$OS-$ARCH"
-
-  # macOS double-click bundle. Finder launches apps with cwd=/, so the
-  # CFBundleExecutable is a tiny sh wrapper that cds into the folder the
-  # .app lives in first — that is where ui/ and backstage.conf sit.
-  # Ad-hoc codesign (no Apple account): first run still shows Gatekeeper's
-  # unidentified-developer prompt once; README.txt documents right-click -> Open.
-  if [ "$OS" = "darwin" ]; then
-    APP="$STAGE/BACKSTAGE.app"
-    mkdir -p "$APP/Contents/MacOS"
-    cp "$STAGE/backstage-$OS-$ARCH" "$APP/Contents/MacOS/backstage-bin"
-    cat > "$APP/Contents/MacOS/launch" <<'LAUNCH'
-#!/bin/sh
-# BACKSTAGE.app: run the bridge from the folder this app lives in.
-MACOS="$(dirname "$0")"
-APPDIR="$(cd "$MACOS/../../.." && pwd)"
-cd "$APPDIR" || exit 1
-# Fresh unzip, no backstage.conf yet: boot the mock demo so the first
-# double-click shows a working app instead of an empty feed. Once the
-# user renames the conf template, their settings take over.
-if [ ! -f "$APPDIR/backstage.conf" ]; then
-  set -- --mock "$@"
+# -- Compile single-file bridge binary with Bun ------------------------------
+if ! command -v bun >/dev/null 2>&1; then
+  echo "error: bun is required to compile standalone binaries."
+  echo "install bun: curl -fsSL https://bun.sh/install | bash"
+  echo "(or push a git tag v$VERSION and let GitHub Actions build all platforms!)"
+  exit 1
 fi
-exec "$MACOS/backstage-bin" "$@"
+
+echo "[package] installing bridge dependencies..."
+( cd bridge && bun install --silent )
+
+BIN_NAME="backstage-$OS-$ARCH"
+echo "[package] compiling bridge executable (bun-$OS-$ARCH)..."
+bun build --compile bridge/src/index.js "--target=bun-$OS-$ARCH" --outfile "$STAGE/$BIN_NAME"
+
+# -- macOS: True self-contained BACKSTAGE.app + drag-to-Applications .dmg ----
+if [ "$OS" = "darwin" ]; then
+  APP="$STAGE/BACKSTAGE.app"
+  mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/ui"
+
+  cp "$STAGE/$BIN_NAME" "$APP/Contents/MacOS/backstage-bin"
+  chmod +x "$APP/Contents/MacOS/backstage-bin"
+
+  # Bundle the entire UI INSIDE the .app so dragging it to /Applications works!
+  rsync -a --exclude '.DS_Store' ui/ "$APP/Contents/Resources/ui/"
+
+  if [ -f assets/BACKSTAGE.icns ]; then
+    cp assets/BACKSTAGE.icns "$APP/Contents/Resources/BACKSTAGE.icns"
+  fi
+
+  cat > "$APP/Contents/MacOS/launch" <<'LAUNCH'
+#!/bin/sh
+# Self-contained BACKSTAGE.app launcher.
+# Serves UI from Contents/Resources/ui and stores user settings, sessions,
+# state & custom sounds in ~/Library/Application Support/BACKSTAGE.
+MACOS="$(cd "$(dirname "$0")" && pwd)"
+RES="$MACOS/../Resources"
+DATA="$HOME/Library/Application Support/BACKSTAGE"
+mkdir -p "$DATA"
+
+# If BACKSTAGE is already running on 127.0.0.1:7777, just open the browser tab!
+if curl -fsS --max-time 1 http://127.0.0.1:7777/api/status >/dev/null 2>&1; then
+  open "http://127.0.0.1:7777"
+  exit 0
+fi
+
+export BACKSTAGE_UI_DIR="$RES/ui"
+export BACKSTAGE_DATA_DIR="$DATA"
+
+# First-ever launch (no backstage.conf yet): start in Mock Mode so the creator
+# immediately sees live events, alerts & games working out of the box.
+if [ ! -f "$DATA/backstage.conf" ]; then
+  exec "$MACOS/backstage-bin" --mock "$@"
+else
+  exec "$MACOS/backstage-bin" "$@"
+fi
 LAUNCH
-    chmod +x "$APP/Contents/MacOS/launch"
-    cat > "$APP/Contents/Info.plist" <<PLIST
+  chmod +x "$APP/Contents/MacOS/launch"
+
+  cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>BACKSTAGE</string>
   <key>CFBundleDisplayName</key><string>BACKSTAGE</string>
-  <key>CFBundleIdentifier</key><string>dev.backstage.bridge</string>
+  <key>CFBundleIdentifier</key><string>dev.backstage.app</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleExecutable</key><string>launch</string>
+  <key>CFBundleIconFile</key><string>BACKSTAGE</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
 PLIST
-    codesign --force --sign - "$APP" >/dev/null 2>&1 \
-      || echo "codesign unavailable: the app still works, Gatekeeper just asks once"
-    echo "app bundle: $APP"
+
+  # Sign app (Developer ID when APPLE_SIGN_IDENTITY is set, else ad-hoc)
+  if [ -n "${APPLE_SIGN_IDENTITY:-}" ]; then
+    echo "[package] signing with Developer ID: $APPLE_SIGN_IDENTITY"
+    codesign --force --deep --options runtime --timestamp --sign "$APPLE_SIGN_IDENTITY" "$APP"
+  else
+    echo "[package] ad-hoc signing BACKSTAGE.app (set APPLE_SIGN_IDENTITY for Gatekeeper-free builds)"
+    codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
   fi
 
-  # settings template: rename to backstage.conf, edit, done
-  cat > "$STAGE/backstage.conf.example" <<'EOF'
-# BACKSTAGE settings. Rename this file to backstage.conf and the bridge
-# reads it at every start. Lines are key=value; # lines are comments.
-# Command-line flags beat this file. This file can hold your EulerStream
-# key, so it is yours alone: never share it.
+  # Build drag-to-Applications .dmg via native macOS hdiutil
+  DMG_SRC="dist/stage/dmg-$VERSION-$ARCH"
+  DMG_OUT="dist/BACKSTAGE-$VERSION-macos-$ARCH.dmg"
+  rm -rf "$DMG_SRC" "$DMG_OUT"
+  mkdir -p "$DMG_SRC"
+  cp -R "$APP" "$DMG_SRC/"
+  ln -s /Applications "$DMG_SRC/Applications"
 
-# Your TikTok username. Uncomment to go live (you must be LIVE at the time):
-# handle=yourtiktokname
+  echo "[package] creating $DMG_OUT..."
+  hdiutil create \
+    -volname "BACKSTAGE $VERSION" \
+    -srcfolder "$DMG_SRC" \
+    -ov -format UDZO \
+    "$DMG_OUT" >/dev/null
 
-# Optional EulerStream API key (eulerstream.dev) for reliable connects:
-# key=paste-your-key-here
+  if [ -n "${APPLE_SIGN_IDENTITY:-}" ]; then
+    codesign --force --timestamp --sign "$APPLE_SIGN_IDENTITY" "$DMG_OUT"
+  fi
+  if [ -n "${APPLE_NOTARY_PROFILE:-}" ]; then
+    echo "[package] submitting $DMG_OUT for Apple notarization..."
+    xcrun notarytool submit "$DMG_OUT" --keychain-profile "$APPLE_NOTARY_PROFILE" --wait
+    xcrun stapler staple "$DMG_OUT"
+  fi
 
-# Fake event stream so you can try everything offline. Leave true until
-# you set a handle above.
-mock=true
-
-# Port (default 7777), fake-stream speed (default 0.5 events/sec):
-# port=7777
-# mock-rate=5
-
-# Set true to stop BACKSTAGE opening your browser at startup:
-# no-open=false
-EOF
-
-  # the exe still reads ui/ next to it; this note is the terminal-user path
-  cat > "$STAGE/RUN-EXE-NOTES.txt" <<'EOF'
-Double-click BACKSTAGE.app (Mac) or run scripts/run.windows.ps1 (Windows)
-and the app opens in your browser by itself. That is the whole newbie path.
-
-backstage-<os>-<arch> is the same bridge as one bare file, for terminal
-people. Run it from inside this folder (it serves the ui/ directory beside
-it):
-
-    ./backstage-<os>-<arch> --mock                 # try everything offline
-    ./backstage-<os>-<arch> --handle YOURHANDLE    # go live
-
-Settings survive restarts in backstage.conf (see backstage.conf.example),
-so you never have to retype your handle.
-
-Everything else here is plain text. If you would rather read the bridge
-source before running a binary, use scripts/start.sh with Bun instead.
-EOF
-else
-  echo "bun not found: skipping the single-file executable (use scripts/start.sh)"
+  echo "[package] built: $DMG_OUT ($(du -h "$DMG_OUT" | cut -f1))"
+  rm -rf dist/stage
+  exit 0
 fi
 
-# -- zip ----------------------------------------------------------------------
-(cd dist/stage && zip -qr "../$(basename "$OUT")" "$(basename "$STAGE")")
-echo "package: $OUT ($(du -h "$OUT" | cut -f1))"
+# -- Linux tarball -----------------------------------------------------------
+rsync -a --exclude '.DS_Store' ui/ "$STAGE/ui/"
+cat > "$STAGE/run-backstage.sh" <<RUN
+#!/bin/sh
+DIR="\$(cd "\$(dirname "\$0")" && pwd)"
+export BACKSTAGE_UI_DIR="\$DIR/ui"
+exec "\$DIR/$BIN_NAME" "\$@"
+RUN
+chmod +x "$STAGE/run-backstage.sh"
+
+TAR_OUT="dist/BACKSTAGE-$VERSION-$OS-$ARCH.tar.gz"
+tar -czf "$TAR_OUT" -C dist/stage "backstage-$VERSION-$OS-$ARCH"
+echo "[package] built: $TAR_OUT ($(du -h "$TAR_OUT" | cut -f1))"
 rm -rf dist/stage

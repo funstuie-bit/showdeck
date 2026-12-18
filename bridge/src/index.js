@@ -10,7 +10,8 @@
 
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { LOOPBACK_HOST, start } from './server.js';
 import { makeLog } from './log.js';
@@ -20,7 +21,14 @@ import { makeObsManager } from './obs.js';
 
 const DEFAULT_PORT = 7777;
 const DEFAULT_MOCK_RATE = 0.5; // events per second
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.4.0';
+
+/** Standard writable per-user data directory when running as a packaged app. */
+export function defaultPackagedDataDir(platform = process.platform, env = process.env, home = homedir()) {
+  if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'BACKSTAGE');
+  if (platform === 'win32') return join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'BACKSTAGE');
+  return join(env.XDG_DATA_HOME || join(home, '.local', 'share'), 'backstage');
+}
 
 function openBrowser(url) {
   const mac = process.platform === 'darwin';
@@ -47,6 +55,8 @@ function parseArgs(argv) {
       case '--obs-pass':  args.obsPass = argv[++i]; break;
       case '--mock':      args.mock = true; break;
       case '--mock-rate': args.mockRate = Number(argv[++i]); break;
+      case '--ui-dir':    args.uiDir = argv[++i]; break;
+      case '--data-dir':  args.dataDir = argv[++i]; break;
       case '--no-open':   args.noOpen = true; break;
       case '--version':   console.log(`BACKSTAGE bridge ${APP_VERSION}`); process.exit(0); break;
       case '--help':
@@ -129,7 +139,19 @@ function parseHostPort(spec) {
 
 async function main() {
   const cli = parseArgs(process.argv.slice(2));
-  const conf = readConf(process.cwd());
+  const here = dirname(fileURLToPath(import.meta.url));
+  const compiled = here.includes('$bunfs');
+  const repoRoot = compiled ? process.cwd() : resolve(here, '..', '..');
+
+  const uiDir = resolve(cli.uiDir || process.env.BACKSTAGE_UI_DIR || join(repoRoot, 'ui'));
+  const dataDir = resolve(
+    cli.dataDir ||
+    process.env.BACKSTAGE_DATA_DIR ||
+    (compiled ? defaultPackagedDataDir() : repoRoot)
+  );
+  mkdirSync(dataDir, { recursive: true });
+
+  const conf = readConf(dataDir);
 
   const args = {
     port: cli.port ?? conf.port ?? DEFAULT_PORT,
@@ -152,13 +174,9 @@ async function main() {
     fail(`refusing non-loopback bind: ${LOOPBACK_HOST}`);
   }
 
-  const here = dirname(fileURLToPath(import.meta.url));
-  const compiled = here.includes('$bunfs');
-  const repoRoot = compiled ? process.cwd() : resolve(here, '..', '..');
-  const uiDir = join(repoRoot, 'ui');
-  const sessionsDir = join(repoRoot, 'sessions');
-  const soundsDir = join(repoRoot, 'sounds');
-  const stateStore = makeStateStore({ filePath: join(repoRoot, 'backstage-state.json') });
+  const sessionsDir = join(dataDir, 'sessions');
+  const soundsDir = join(dataDir, 'sounds');
+  const stateStore = makeStateStore({ filePath: join(dataDir, 'backstage-state.json') });
 
   // Active source tracking (can be switched dynamically from the UI!)
   let currentMode = 'idle'; // 'idle' | 'mock' | 'tiktok'
@@ -168,7 +186,7 @@ async function main() {
   let sourceLabel = 'idle';
   let lastSourceError = null;
   let stopActiveSource = null;
-  let log = makeLog(repoRoot, args.handle);
+  let log = makeLog(dataDir, args.handle);
 
   let broadcastRef = () => 0;
 
@@ -219,7 +237,7 @@ async function main() {
       currentMode = 'mock';
       sourceLabel = 'mock';
       log.close();
-      log = makeLog(repoRoot, 'mock');
+      log = makeLog(dataDir, 'mock');
       stopActiveSource = startMock(broadcastRef, log, currentMockRate);
       broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
       console.log(`[source] mock mode started (${currentMockRate} events/sec) -> ${log.file}`);
@@ -232,7 +250,7 @@ async function main() {
       }
       currentMode = 'tiktok';
       log.close();
-      log = makeLog(repoRoot, currentHandle);
+      log = makeLog(dataDir, currentHandle);
       const emit = (event) => {
         broadcastRef(event);
         log.append(event);
@@ -266,7 +284,7 @@ async function main() {
     if (saveConf) {
       const obsSt = obsManager.status();
       try {
-        writeConf(repoRoot, {
+        writeConf(dataDir, {
           handle: currentHandle,
           key: currentKey,
           mock: currentMode === 'mock',
@@ -320,7 +338,7 @@ async function main() {
       const res = await obsManager.connect({ host, port, password });
       if (b.saveConf) {
         try {
-          writeConf(repoRoot, {
+          writeConf(dataDir, {
             handle: currentHandle,
             key: currentKey,
             mock: currentMode === 'mock',
@@ -420,6 +438,9 @@ async function main() {
   process.on('SIGTERM', shutdown);
 }
 
-main().catch((err) => {
-  fail(`bridge failed: ${err && err.stack ? err.stack : err}`);
-});
+const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+if (isMain || fileURLToPath(import.meta.url).includes('$bunfs')) {
+  main().catch((err) => {
+    fail(`bridge failed: ${err && err.stack ? err.stack : err}`);
+  });
+}

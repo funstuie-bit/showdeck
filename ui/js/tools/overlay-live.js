@@ -70,19 +70,19 @@ body.obs-mode #panel {
 .obs-goal { position: absolute; left: 48px; right: 48px; bottom: 44px; z-index: 10; }
 
 .obs-w-label {
-  font-size: 20px; letter-spacing: 0.18em; font-weight: 700; opacity: 0.88;
+  font-family: var(--font-mono); font-size: 19px; letter-spacing: 0.2em; font-weight: 700; opacity: 0.88;
 }
-.obs-w-value { font-size: 44px; font-weight: 800; line-height: 1.15; }
-.obs-likes-text { font-size: 38px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.obs-w-value { font-family: var(--font-display); font-size: 46px; font-weight: 700; line-height: 1.12; }
+.obs-likes-text { font-family: var(--font-mono); font-size: 36px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .obs-gift-text {
-  display: inline-block; font-size: 32px; font-weight: 800;
+  display: inline-block; font-family: var(--font-display); font-size: 32px; font-weight: 700;
   padding: 10px 22px; border-radius: 14px;
-  background: rgba(12, 13, 18, 0.72);
+  background: rgba(12, 13, 18, 0.78);
   border: 2px solid rgba(255, 255, 255, 0.18);
   backdrop-filter: blur(8px);
 }
 .obs-goal-text {
-  font-size: 20px; font-weight: 800; letter-spacing: 0.12em;
+  font-family: var(--font-mono); font-size: 20px; font-weight: 700; letter-spacing: 0.1em;
   margin-bottom: 8px; text-align: center;
   text-shadow: 0 2px 10px rgba(0,0,0,0.65);
 }
@@ -130,11 +130,11 @@ body.obs-mode #panel {
   opacity: 1; transform: translate(-50%, -50%) scale(1);
 }
 .obs-alert-kicker {
-  font-size: 20px; font-weight: 800; letter-spacing: 0.2em;
+  font-family: var(--font-mono); font-size: 19px; font-weight: 700; letter-spacing: 0.22em;
   text-transform: uppercase; margin-bottom: 8px;
 }
 .obs-alert-main {
-  font-size: 52px; font-weight: 900; line-height: 1.15; color: #fff;
+  font-family: var(--font-display); font-size: 54px; font-weight: 700; line-height: 1.12; color: #fff;
   text-shadow: 0 3px 16px rgba(0,0,0,0.65);
 }
 
@@ -184,8 +184,8 @@ body.obs-mode #panel {
   display: inline-block; width: 34px; text-align: center; font-size: 22px;
   opacity: 0.85;
 }
-.obs-board-user { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.obs-board-coins { font-variant-numeric: tabular-nums; color: #ffd166; }
+.obs-board-user { flex: 1; font-family: var(--font-display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.obs-board-coins { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: #ffd166; }
 .obs-board-empty { font-size: 24px; font-weight: 700; opacity: 0.7; }
 
 /* Screen shake for big gifts */

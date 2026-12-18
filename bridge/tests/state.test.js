@@ -8,7 +8,14 @@ import WebSocket from 'ws';
 import { makeStateStore } from '../src/state.js';
 import { start, sanitizeSoundFilename } from '../src/server.js';
 import { buildGetSceneListRequest } from '../src/obs.js';
+import { defaultPackagedDataDir } from '../src/index.js';
 import { parseOverlayOptions, buildWidgetUrl } from '../../ui/js/core/widget-url.js';
+
+test('defaultPackagedDataDir: resolves standard OS app-support paths', () => {
+  assert.equal(defaultPackagedDataDir('darwin', {}, '/Users/alice'), '/Users/alice/Library/Application Support/BACKSTAGE');
+  assert.equal(defaultPackagedDataDir('win32', { APPDATA: 'C:\\Users\\alice\\AppData\\Roaming' }, 'C:\\Users\\alice'), 'C:\\Users\\alice\\AppData\\Roaming/BACKSTAGE');
+  assert.equal(defaultPackagedDataDir('linux', {}, '/home/alice'), '/home/alice/.local/share/backstage');
+});
 
 test('makeStateStore: defaults, patch, clamping, featured & disk persistence', () => {
   const dir = mkdtempSync(join(tmpdir(), 'bs-state-'));

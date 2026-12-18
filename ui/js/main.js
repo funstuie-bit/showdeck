@@ -74,11 +74,53 @@ async function render() {
   }
 }
 
+// -- Dynamic Studio Theme & ON AIR badge ----------------------------------
+
+function hexToRgb(hex) {
+  const m = String(hex || '').match(/^#?([0-9a-f]{6})$/i);
+  if (!m) return [230, 57, 70];
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function applyStudioAccent(hex) {
+  const accent = /^#[0-9a-f]{6}$/i.test(String(hex || '')) ? hex : '#e63946';
+  const [r, g, b] = hexToRgb(accent);
+  const root = document.documentElement.style;
+  root.setProperty('--accent', accent);
+  root.setProperty('--accent-dim', `rgba(${r}, ${g}, ${b}, 0.14)`);
+  root.setProperty('--accent-glow', `rgba(${r}, ${g}, ${b}, 0.16)`);
+  root.setProperty('--accent-border', `rgba(${r}, ${g}, ${b}, 0.48)`);
+}
+
+function updateOnAirBadge() {
+  const pill = document.getElementById('on-air-badge');
+  if (!pill) return;
+  const txt = pill.querySelector('.on-air-txt');
+  const s = getState();
+  const mode = s && s.meta ? s.meta.mode : 'idle';
+  if (mode === 'tiktok' && s.meta.handle) {
+    pill.classList.add('live');
+    if (txt) txt.textContent = 'ON AIR · @' + s.meta.handle.slice(0, 12);
+  } else if (mode === 'mock') {
+    pill.classList.add('live');
+    if (txt) txt.textContent = 'ON AIR · MOCK';
+  } else {
+    pill.classList.remove('live');
+    if (txt) txt.textContent = 'STANDBY';
+  }
+}
+
+applyStudioAccent(brandStore.get().accent);
+busOn('brand:changed', (b) => applyStudioAccent(b && b.accent));
+busOn('session:updated', updateOnAirBadge);
+
 // Keep footer pill in sync globally
 busOn('bridge-status', (st) => {
   if (!st) return;
   const cls = st.state === 'live' ? 'ok' : st.state === 'retrying' ? 'warn' : 'err';
   emitStatus('bridge: ' + st.state + (st.source ? ' (' + st.source + ')' : ''), cls);
+  updateOnAirBadge();
 });
 
 // -- Home Launchpad Dashboard ---------------------------------------------
@@ -111,11 +153,11 @@ function ensureHomeStyles() {
 .hm-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; margin-bottom: 20px; }
 .hm-card {
   background: var(--panel); border: 1px solid var(--border);
-  border-radius: 10px; padding: 15px 17px;
+  border-radius: 12px; padding: 16px 18px; box-shadow: var(--card-shadow);
 }
 .hm-sec {
-  font-size: 10.5px; font-weight: 600; letter-spacing: 0.12em;
-  text-transform: uppercase; color: var(--muted); margin: 0 0 10px;
+  font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.14em;
+  text-transform: uppercase; color: var(--muted); margin: 0 0 11px;
 }
 .hm-check-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
 .hm-check-item {
@@ -131,14 +173,20 @@ function ensureHomeStyles() {
 
 .hm-tools-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px; margin-bottom: 20px; }
 .hm-tool {
-  display: flex; flex-direction: column; gap: 4px; text-decoration: none;
-  background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
-  padding: 13px 14px; transition: border-color 0.12s, background 0.12s;
+  display: flex; flex-direction: column; gap: 5px; text-decoration: none;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  padding: 15px 16px; box-shadow: var(--card-shadow);
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
 }
-.hm-tool:hover { border-color: var(--accent); background: var(--accent-dim); }
-.hm-tool-grp { font-size: 9.5px; font-weight: 700; letter-spacing: 0.12em; color: var(--muted); }
-.hm-tool-name { font-size: 14.5px; font-weight: 700; color: var(--text); }
-.hm-tool-desc { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.hm-tool:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-border);
+  background: linear-gradient(180deg, var(--accent-dim), var(--panel));
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.36);
+}
+.hm-tool-grp { font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.14em; color: var(--accent); opacity: 0.9; }
+.hm-tool-name { font-family: var(--font-display); font-size: 15.5px; font-weight: 700; color: #ffffff; }
+.hm-tool-desc { font-size: 12.2px; color: var(--muted); line-height: 1.45; }
 
 .hm-sess-list { display: flex; flex-direction: column; gap: 6px; }
 .hm-sess-row {
