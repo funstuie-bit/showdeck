@@ -83,6 +83,35 @@ export function buildGetSceneListRequest(requestId) {
   };
 }
 
+export function buildGetSceneItemIdRequest(sceneName, sourceName, requestId) {
+  return {
+    op: 6,
+    d: { requestType: 'GetSceneItemId', requestId, requestData: { sceneName, sourceName } },
+  };
+}
+
+export function buildSetSceneItemEnabledRequest(sceneName, sceneItemId, sceneItemEnabled, requestId) {
+  return {
+    op: 6,
+    d: {
+      requestType: 'SetSceneItemEnabled',
+      requestId,
+      requestData: { sceneName, sceneItemId, sceneItemEnabled: Boolean(sceneItemEnabled) },
+    },
+  };
+}
+
+export function buildSetSourceFilterEnabledRequest(sourceName, filterName, filterEnabled, requestId) {
+  return {
+    op: 6,
+    d: {
+      requestType: 'SetSourceFilterEnabled',
+      requestId,
+      requestData: { sourceName, filterName, filterEnabled: Boolean(filterEnabled) },
+    },
+  };
+}
+
 /**
  * Connect to an obs-websocket v5 server and finish the handshake.
  * Rejects (no retry, no silent fallback) on connect error, close, a
@@ -250,6 +279,44 @@ export async function connectObs({ host = '127.0.0.1', port, password = '' } = {
     });
   }
 
+  /** Generic request helper over the connected obs-websocket v5 socket. */
+  function sendRawRequest(frame, label) {
+    if (dead) return Promise.reject(new Error(`obs: connection is down (${dead.message})`));
+    const requestId = frame.d.requestId;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(requestId);
+        reject(new Error(`obs: ${label} timed out after ${REQUEST_TIMEOUT_MS}ms`));
+      }, REQUEST_TIMEOUT_MS);
+      pending.set(requestId, { resolve, reject, timer });
+      ws.send(JSON.stringify(frame));
+    });
+  }
+
+  /** Show or hide a named source inside a scene. */
+  async function setSourceVisible(sceneName, sourceName, enabled) {
+    const idRes = await sendRawRequest(
+      buildGetSceneItemIdRequest(sceneName, sourceName, 'req-' + nextReq++),
+      `GetSceneItemId("${sceneName}","${sourceName}")`
+    );
+    const sceneItemId = idRes && idRes.responseData ? idRes.responseData.sceneItemId : null;
+    if (!Number.isInteger(sceneItemId)) {
+      throw new Error(`obs: source "${sourceName}" not found in scene "${sceneName}"`);
+    }
+    return sendRawRequest(
+      buildSetSceneItemEnabledRequest(sceneName, sceneItemId, enabled, 'req-' + nextReq++),
+      `SetSceneItemEnabled("${sourceName}", ${Boolean(enabled)})`
+    );
+  }
+
+  /** Enable or disable a named filter on a source/scene. */
+  function setSourceFilter(sourceName, filterName, enabled) {
+    return sendRawRequest(
+      buildSetSourceFilterEnabledRequest(sourceName, filterName, enabled, 'req-' + nextReq++),
+      `SetSourceFilterEnabled("${sourceName}","${filterName}", ${Boolean(enabled)})`
+    );
+  }
+
   /** Close the socket. Pending requests reject. */
   function close() {
     try {
@@ -259,7 +326,7 @@ export async function connectObs({ host = '127.0.0.1', port, password = '' } = {
     }
   }
 
-  return { setScene, getSceneList, onDisconnect, close };
+  return { setScene, getSceneList, setSourceVisible, setSourceFilter, onDisconnect, close };
 }
 
 /**
@@ -407,5 +474,34 @@ export function makeObsManager({ onStatus } = {}) {
     return res;
   }
 
-  return { connect, disconnect, refreshScenes, setScene, status: snapshot };
+  /** Toggle (or temporarily show/hide) a named OBS source. */
+  async function setSourceVisible(sceneName, sourceName, enabled, durationSec = 0) {
+    if (!client) throw new Error('OBS is not connected');
+    const sc = sceneName || currentScene;
+    if (!sc || !sourceName) throw new Error('OBS scene and source names are required');
+    const res = await client.setSourceVisible(sc, sourceName, enabled);
+    const dur = Number(durationSec);
+    if (Number.isFinite(dur) && dur > 0) {
+      setTimeout(() => {
+        if (client) client.setSourceVisible(sc, sourceName, !enabled).catch(() => {});
+      }, Math.min(120, dur) * 1000);
+    }
+    return res;
+  }
+
+  /** Toggle (or temporarily enable/disable) a named OBS filter on a source. */
+  async function setSourceFilter(sourceName, filterName, enabled, durationSec = 0) {
+    if (!client) throw new Error('OBS is not connected');
+    if (!sourceName || !filterName) throw new Error('OBS source and filter names are required');
+    const res = await client.setSourceFilter(sourceName, filterName, enabled);
+    const dur = Number(durationSec);
+    if (Number.isFinite(dur) && dur > 0) {
+      setTimeout(() => {
+        if (client) client.setSourceFilter(sourceName, filterName, !enabled).catch(() => {});
+      }, Math.min(120, dur) * 1000);
+    }
+    return res;
+  }
+
+  return { connect, disconnect, refreshScenes, setScene, setSourceVisible, setSourceFilter, status: snapshot };
 }

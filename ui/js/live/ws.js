@@ -115,6 +115,14 @@ function connect() {
       emit('sounds-changed', event.sounds);
       return;
     }
+    if (event.type === 'media-changed' && Array.isArray(event.media)) {
+      emit('media-changed', event.media);
+      return;
+    }
+    if (event.type === 'wheel-spin' && event.spin) {
+      emit('bridge-wheel-spin', event.spin);
+      return;
+    }
 
     if (event.type === 'system' && typeof event.text === 'string') {
       source = event.text;

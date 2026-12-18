@@ -31,6 +31,16 @@ const AUDIO_CONTENT_TYPES = {
   '.webm': 'audio/webm',
 };
 
+const MEDIA_CONTENT_TYPES = {
+  '.gif': 'image/gif',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webm': 'video/webm',
+  '.mp4': 'video/mp4',
+};
+
 /** Hard gate: anything but 127.0.0.1 is a programming error. Refuse it. */
 export function assertLoopback(host) {
   if (host !== LOOPBACK_HOST) {
@@ -43,6 +53,7 @@ const FEATURED_TEXT_CAP = 300;
 const FEATURED_BODY_CAP = 64 * 1024;
 const STATE_BODY_CAP = 512 * 1024;
 const SOUND_BODY_CAP = 5 * 1024 * 1024; // 5 MiB max per custom sound file
+const MEDIA_BODY_CAP = 15 * 1024 * 1024; // 15 MiB max per custom alert image/GIF/video
 
 /** Loopback origin check for browser-initiated requests. Allowed: no Origin
  *  header at all (curl, OBS's embedded browser, other local clients) and
@@ -56,7 +67,8 @@ export function originAllowed(req) {
 }
 
 function hasShowdeckHeader(req) {
-  return String((req && req.headers && req.headers['x-requested-with']) || '').toLowerCase() === 'showdeck';
+  const v = String((req && req.headers && req.headers['x-requested-with']) || '').toLowerCase();
+  return v === 'showdeck' || v === 'backstage';
 }
 
 /**
@@ -143,6 +155,21 @@ export function sanitizeSoundFilename(rawName) {
   return { filename: stem + ext, id: stem, ext };
 }
 
+/** Sanitize a custom alert media filename (GIF, PNG, WebP, JPG, WebM, MP4). */
+export function sanitizeMediaFilename(rawName) {
+  const s = String(rawName || '').trim();
+  const ext = extname(s).toLowerCase();
+  if (!MEDIA_CONTENT_TYPES[ext]) return null;
+  const stem = s.slice(0, -ext.length)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  if (!stem) return null;
+  const kind = ext === '.webm' || ext === '.mp4' ? 'video' : 'image';
+  return { filename: stem + ext, id: stem, ext, kind };
+}
+
 /**
  * Start the bridge server (loopback only).
  */
@@ -153,12 +180,15 @@ export async function start({
   stateStore,
   sessionsDir,
   soundsDir,
+  mediaDir,
   onClient,
   onAction,
   onShutdown,
   onStatus,
   onConnect,
   onObs,
+  onPlatforms,
+  onIngest,
 } = {}) {
   assertLoopback(host);
   if (typeof uiDir !== 'string' || uiDir === '') throw new Error('start(): uiDir is required');
@@ -170,6 +200,26 @@ export async function start({
   const store = stateStore || makeStateStore();
   const sessRoot = sessionsDir ? resolve(sessionsDir) : null;
   const soundRoot = soundsDir ? resolve(soundsDir) : null;
+  const mediaRoot = mediaDir ? resolve(mediaDir) : null;
+
+  async function listMedia() {
+    if (!mediaRoot || !existsSync(mediaRoot)) return [];
+    const entries = await readdir(mediaRoot, { withFileTypes: true });
+    const list = [];
+    for (const ent of entries) {
+      if (!ent.isFile()) continue;
+      const safe = sanitizeMediaFilename(ent.name);
+      if (!safe) continue;
+      list.push({
+        id: safe.id,
+        filename: ent.name,
+        kind: safe.kind,
+        url: '/media/' + encodeURIComponent(ent.name),
+      });
+    }
+    list.sort((a, b) => a.id.localeCompare(b.id));
+    return list;
+  }
 
   async function listSounds() {
     if (!soundRoot || !existsSync(soundRoot)) return [];
@@ -269,7 +319,7 @@ export async function start({
         store.clearFeatured();
         broadcast({ type: 'featured', item: null, ts: Date.now() });
       } else {
-        const item = store.setFeatured(body.user, body.text);
+        const item = store.setFeatured(body.user, body.text, body.platform || '');
         broadcast({ type: 'featured', item, ts: Date.now() });
       }
       res.writeHead(204);
@@ -395,6 +445,114 @@ export async function start({
     }
   }
 
+  async function serveMediaStatic(req, res, filename) {
+    if (!mediaRoot) return sendText(res, 404, 'not found');
+    if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, 'method not allowed');
+    const safe = sanitizeMediaFilename(filename);
+    if (!safe) return sendText(res, 404, 'not found');
+    const filePath = resolve(join(mediaRoot, safe.filename));
+    if (!filePath.startsWith(mediaRoot + sep)) return sendText(res, 404, 'not found');
+    let body;
+    try {
+      body = await readFile(filePath);
+    } catch {
+      return sendText(res, 404, 'not found');
+    }
+    res.writeHead(200, {
+      'content-type': MEDIA_CONTENT_TYPES[safe.ext],
+      'content-length': body.length,
+    });
+    res.end(req.method === 'HEAD' ? undefined : body);
+  }
+
+  async function serveApiMedia(req, res, rest) {
+    if (!mediaRoot) return sendJson(res, 200, { media: [] });
+    if (req.method === 'GET' && !rest) {
+      return sendJson(res, 200, { media: await listMedia() });
+    }
+    if (req.method === 'POST' && !rest) {
+      if (!originAllowed(req) || !hasShowdeckHeader(req)) return sendText(res, 403, 'forbidden');
+      const rawName = req.headers['x-media-name'] || '';
+      const safe = sanitizeMediaFilename(rawName);
+      if (!safe) return sendText(res, 400, 'invalid media filename (allowed: .gif, .png, .webp, .jpg, .webm, .mp4)');
+      let buf;
+      try {
+        buf = await readBodyBuf(req, MEDIA_BODY_CAP);
+      } catch {
+        return sendText(res, 413, 'media file too large (max 15 MiB)');
+      }
+      if (!buf.length) return sendText(res, 400, 'empty media file');
+      mkdirSync(mediaRoot, { recursive: true });
+      const filePath = resolve(join(mediaRoot, safe.filename));
+      if (!filePath.startsWith(mediaRoot + sep)) return sendText(res, 400, 'invalid path');
+      await writeFile(filePath, buf);
+      const media = await listMedia();
+      broadcast({ type: 'media-changed', media, ts: Date.now() });
+      return sendJson(res, 200, {
+        added: {
+          id: safe.id,
+          filename: safe.filename,
+          kind: safe.kind,
+          url: '/media/' + encodeURIComponent(safe.filename),
+        },
+        media,
+      });
+    }
+    if (req.method === 'DELETE' && rest) {
+      if (!originAllowed(req) || !hasShowdeckHeader(req)) return sendText(res, 403, 'forbidden');
+      const safe = sanitizeMediaFilename(rest);
+      if (!safe) return sendText(res, 404, 'not found');
+      const filePath = resolve(join(mediaRoot, safe.filename));
+      if (!filePath.startsWith(mediaRoot + sep)) return sendText(res, 404, 'not found');
+      try {
+        await unlink(filePath);
+      } catch {
+        return sendText(res, 404, 'not found');
+      }
+      const media = await listMedia();
+      broadcast({ type: 'media-changed', media, ts: Date.now() });
+      return sendJson(res, 200, { media });
+    }
+    return sendText(res, 405, 'method not allowed');
+  }
+
+  async function serveApiIngest(req, res) {
+    if (req.method !== 'POST') return sendText(res, 405, 'method not allowed');
+    if (!originAllowed(req)) return sendText(res, 403, 'forbidden origin');
+    let raw;
+    try {
+      raw = await readBody(req, FEATURED_BODY_CAP);
+    } catch {
+      return sendText(res, 413, 'payload too large');
+    }
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return sendText(res, 400, 'bad request');
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return sendText(res, 400, 'bad request');
+    }
+    const ev = typeof onIngest === 'function'
+      ? await onIngest(body)
+      : (() => {
+          const fallback = {
+            type: String(body.type || 'comment').slice(0, 32),
+            platform: String(body.platform || 'custom').toLowerCase().slice(0, 24),
+            user: String(body.user || 'viewer').slice(0, 80),
+            text: typeof body.text === 'string' ? body.text.slice(0, 400) : undefined,
+            gift: typeof body.gift === 'string' ? body.gift.slice(0, 80) : undefined,
+            diamonds: Number.isFinite(Number(body.diamonds)) ? Number(body.diamonds) : undefined,
+            count: Number.isFinite(Number(body.count)) ? Number(body.count) : undefined,
+            ts: Date.now(),
+          };
+          broadcast(fallback);
+          return fallback;
+        })();
+    return sendJson(res, 200, { ok: true, event: ev });
+  }
+
   async function serveControlJson(req, res, handler) {
     if (req.method !== 'POST') return sendText(res, 405, 'method not allowed');
     if (!originAllowed(req) || !hasShowdeckHeader(req)) return sendText(res, 403, 'forbidden');
@@ -439,17 +597,27 @@ export async function start({
       if (req.method !== 'GET') return sendText(res, 405, 'method not allowed');
       const info = typeof onStatus === 'function' ? await onStatus() : {};
       const sounds = await listSounds();
+      const media = await listMedia();
       const sessions = await listSessions();
-      return sendJson(res, 200, { ...info, sounds, sessions, state: store.get() });
+      return sendJson(res, 200, { ...info, sounds, media, sessions, state: store.get() });
     }
     if (pathname === '/api/connect') return serveControlJson(req, res, onConnect);
     if (pathname === '/api/obs') return serveControlJson(req, res, onObs);
+    if (pathname === '/api/platforms') return serveControlJson(req, res, onPlatforms);
+    if (pathname === '/api/ingest') return serveApiIngest(req, res);
     if (pathname === '/api/sounds') return serveApiSounds(req, res, '');
     if (pathname && pathname.startsWith('/api/sounds/')) {
       return serveApiSounds(req, res, pathname.slice('/api/sounds/'.length));
     }
     if (pathname && pathname.startsWith('/sounds/')) {
       return serveSoundStatic(req, res, pathname.slice('/sounds/'.length));
+    }
+    if (pathname === '/api/media') return serveApiMedia(req, res, '');
+    if (pathname && pathname.startsWith('/api/media/')) {
+      return serveApiMedia(req, res, pathname.slice('/api/media/'.length));
+    }
+    if (pathname && pathname.startsWith('/media/')) {
+      return serveMediaStatic(req, res, pathname.slice('/media/'.length));
     }
     if (pathname === '/api/sessions') return serveApiSessions(req, res, '');
     if (pathname && pathname.startsWith('/api/sessions/')) {

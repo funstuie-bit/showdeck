@@ -26,29 +26,27 @@ function pick(list) {
   return list[Math.floor(Math.random() * list.length)];
 }
 
+const PLATFORMS = ['tiktok', 'tiktok', 'twitch', 'kick', 'youtube'];
+
 function randomEvent() {
   const user = randUser();
+  const platform = pick(PLATFORMS);
   const ts = Date.now();
   const roll = Math.random();
   if (roll < 0.10) {
-    // 10% gifts: rose x1 (1 diamond), doughnut x30 (30 diamonds), lion x1 (29999 diamonds)
     const g = pick(GIFTS);
-    return { type: 'gift', user, gift: g.gift, diamonds: g.diamonds, count: g.count, ts };
+    return { type: 'gift', platform, user, gift: g.gift, diamonds: g.diamonds, count: g.count, ts };
   }
   if (roll < 0.55) {
-    // 45% likes, count 1-20
-    return { type: 'like', user, count: 1 + Math.floor(Math.random() * 20), ts };
+    return { type: 'like', platform, user, count: 1 + Math.floor(Math.random() * 20), ts };
   }
   if (roll < 0.80) {
-    // 25% comments
-    return { type: 'comment', user, text: pick(COMMENTS), ts };
+    return { type: 'comment', platform, user, text: pick(COMMENTS), ts };
   }
   if (roll < 0.90) {
-    // 10% follows
-    return { type: 'follow', user, ts };
+    return { type: 'follow', platform, user, ts };
   }
-  // 10% shares
-  return { type: 'share', user, ts };
+  return { type: 'share', platform, user, ts };
 }
 
 /**

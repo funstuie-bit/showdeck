@@ -4,12 +4,13 @@
 // vertical for TikTok LIVE via ?layout=vertical).
 //
 // Features:
-// - Live state sync from bridge (/state + WS push): brand colors, goal target,
-//   game settings & featured comment update instantaneously without refresh.
-// - On-stream rule alerts (via WS bridge-alert) with animated card + confetti.
-// - Like Race mini-game with milestone flashes + audio.
-// - Gift Drop mini-game with 60fps 2D gravity/bounce/collision physics + shake.
-// - Optional TikTok safe-zone overlay guide (?safezone=1) for alignment.
+// - Live state sync from bridge (/state + WS push): brand colors, multi-goals,
+//   moderation filter, live polls, giveaways, games, wheel slices, timer & featured comment.
+// - On-stream rule alerts with custom GIF/PNG/WebP/WebM/MP4 media + confetti.
+// - Multi-platform Live Chat Box (?widgets=chat&chatTheme=cards|minimal|neon).
+// - Mini-games: Like Race (?game=likerace), 2D-physics Gift Drop (?game=giftdrop),
+//   Spin Wheel (?game=wheel), and Subathon Timer (?game=timer).
+// - Optional TikTok safe-zone overlay guide (?safezone=1).
 
 import { registerTool } from '../main.js';
 import { get as getBrand, applyRemote as applyRemoteBrand } from '../store/brand.js';
@@ -18,6 +19,7 @@ import { startBridge, onEvent } from '../live/ws.js';
 import { makeSounds } from '../live/sounds.js';
 import { parseOverlayOptions } from '../core/widget-url.js';
 import { makeLikeRace, makeGiftDrop } from '../core/games-core.js';
+import { checkModeration } from '../core/engage-core.js';
 
 const GOAL_KEY = 'showdeck.goal';
 const GOAL_DEFAULT = 5000;
@@ -26,8 +28,46 @@ const GAME_GOAL_DEFAULT = 1000;
 const GAME_BOARD_DEFAULT = 10;
 const GAME_BOARD_MAX = 60;
 
+const PLATFORM_META = {
+  tiktok:  { tag: 'TT', bg: '#fe2c55', fg: '#ffffff' },
+  twitch:  { tag: 'TW', bg: '#9146ff', fg: '#ffffff' },
+  kick:    { tag: 'KK', bg: '#53fc18', fg: '#0a0f0a' },
+  youtube: { tag: 'YT', bg: '#ff0000', fg: '#ffffff' },
+  custom:  { tag: 'EX', bg: '#38bdf8', fg: '#091118' },
+};
+
+const DEFAULT_WHEEL_SLICES = [
+  { label: 'Hydrate', weight: 2, color: '#38bdf8' },
+  { label: '10 Pushups', weight: 1, color: '#e63946' },
+  { label: 'Song Pick', weight: 2, color: '#3dd68c' },
+  { label: 'Shoutout', weight: 3, color: '#f5b942' },
+  { label: 'Voice FX 2m', weight: 1, color: '#a855f7' },
+  { label: 'Bonus Spin!', weight: 1, color: '#ec4899' },
+];
+
 let chromeCleanupWired = false;
 let gameSounds = null;
+
+function makePlatformBadge(platform) {
+  const key = String(platform || '').toLowerCase();
+  const meta = PLATFORM_META[key];
+  if (!meta) return null;
+  const el = document.createElement('span');
+  el.className = 'obs-plat-badge';
+  el.textContent = meta.tag;
+  el.style.background = meta.bg;
+  el.style.color = meta.fg;
+  return el;
+}
+
+function formatClock(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(h)}:${pad(m)}:${pad(r)}`;
+}
 
 function ensureStyles() {
   if (document.getElementById('overlay-live-css')) return;
@@ -52,11 +92,17 @@ body.obs-mode #panel {
 }
 .obs-fx-canvas {
   position: absolute; inset: 0; width: 100%; height: 100%;
-  pointer-events: none; z-index: 25;
+  pointer-events: none; z-index: 35;
 }
 .obs-physics-canvas {
   position: absolute; inset: 0; width: 100%; height: 100%;
   pointer-events: none; z-index: 12;
+}
+
+.obs-plat-badge {
+  display: inline-block; padding: 2px 7px; border-radius: 5px;
+  font-family: var(--font-mono); font-size: 13px; font-weight: 800;
+  letter-spacing: 0.06em; vertical-align: middle; margin-right: 8px;
 }
 
 .obs-corner {
@@ -66,8 +112,8 @@ body.obs-mode #panel {
 }
 .obs-likes { left: 48px; top: 44px; text-align: left; }
 .obs-follow { right: 48px; top: 44px; text-align: right; }
-.obs-gift { left: 48px; bottom: 132px; text-align: left; }
-.obs-goal { position: absolute; left: 48px; right: 48px; bottom: 44px; z-index: 10; }
+.obs-gift { left: 48px; bottom: 158px; text-align: left; }
+.obs-goal { position: absolute; left: 48px; right: 48px; bottom: 38px; z-index: 10; }
 
 .obs-w-label {
   font-family: var(--font-mono); font-size: 19px; letter-spacing: 0.2em; font-weight: 700; opacity: 0.88;
@@ -87,13 +133,18 @@ body.obs-mode #panel {
   text-shadow: 0 2px 10px rgba(0,0,0,0.65);
 }
 .obs-goal-track {
-  height: 28px; border-radius: 999px; overflow: hidden;
+  height: 26px; border-radius: 999px; overflow: hidden;
   background: rgba(10, 12, 16, 0.55);
   border: 2px solid rgba(255, 255, 255, 0.28);
 }
 .obs-goal-fill {
   height: 100%; width: 0%; border-radius: 999px;
   transition: width 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.obs-subgoals {
+  display: flex; justify-content: center; gap: 22px; margin-top: 8px;
+  font-family: var(--font-mono); font-size: 15px; font-weight: 700;
+  opacity: 0.9; text-shadow: 0 2px 8px rgba(0,0,0,0.65);
 }
 
 @keyframes obs-ticker-in {
@@ -102,39 +153,94 @@ body.obs-mode #panel {
 }
 .obs-gift-in { animation: obs-ticker-in 0.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
 
+/* Live Chat Box (?widgets=chat) */
+.obs-chat {
+  position: absolute; left: 48px; top: 132px; width: 450px;
+  display: flex; flex-direction: column; gap: 10px; z-index: 12;
+  max-height: 520px; overflow: hidden; justify-content: flex-end;
+}
+.obs-chat-row {
+  padding: 11px 16px; border-radius: 14px;
+  background: rgba(12, 13, 18, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px);
+  font-size: 22px; line-height: 1.32; color: #fff;
+  animation: obs-ticker-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  word-break: break-word;
+}
+.obs-chat-user { font-family: var(--font-display); font-weight: 800; margin-right: 8px; }
+.obs-chat.theme-minimal .obs-chat-row {
+  background: transparent; border: none; padding: 4px 2px; backdrop-filter: none;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.92), 0 0 4px rgba(0, 0, 0, 0.95);
+}
+.obs-chat.theme-neon .obs-chat-row {
+  background: rgba(10, 8, 22, 0.86);
+  border: 2px solid var(--obs-accent, #e63946);
+  box-shadow: 0 0 18px rgba(230, 57, 70, 0.35);
+}
+
 /* Featured comment card */
 .obs-featured {
-  left: 50%; bottom: 138px; transform: translateX(-50%);
-  max-width: 52%; text-align: center;
+  left: 50%; bottom: 162px; transform: translateX(-50%);
+  max-width: 44%; text-align: center;
   padding: 16px 28px; border-radius: 18px;
-  background: rgba(12, 13, 18, 0.82);
+  background: rgba(12, 13, 18, 0.84);
   border: 2px solid rgba(255, 255, 255, 0.22);
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.48);
   backdrop-filter: blur(10px);
 }
-.obs-featured-user { font-size: 22px; font-weight: 800; letter-spacing: 0.04em; opacity: 0.92; margin-bottom: 4px; }
+.obs-featured-user { font-size: 22px; font-weight: 800; letter-spacing: 0.04em; opacity: 0.94; margin-bottom: 4px; }
 .obs-featured-text { font-size: 32px; font-weight: 800; line-height: 1.25; }
 
-/* On-stream Rule Alert Card */
-.obs-alert-card {
-  position: absolute; left: 50%; top: 24%; transform: translate(-50%, -50%) scale(0.85);
-  z-index: 30; max-width: 78%; min-width: 420px; text-align: center;
-  padding: 26px 40px; border-radius: 22px;
+/* Live Poll Card */
+.obs-poll {
+  position: absolute; right: 48px; top: 180px; width: 420px; z-index: 16;
+  padding: 18px 22px; border-radius: 18px;
+  background: rgba(12, 13, 18, 0.86);
+  border: 2px solid var(--obs-accent, #e63946);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(10px);
+  color: #fff; text-align: left; display: none;
+}
+.obs-poll-q { font-family: var(--font-display); font-size: 26px; font-weight: 800; margin: 4px 0 12px; line-height: 1.2; }
+.obs-poll-opt { margin-bottom: 10px; }
+.obs-poll-opt-head { display: flex; justify-content: space-between; font-size: 18px; font-weight: 700; margin-bottom: 4px; }
+.obs-poll-bar { height: 14px; border-radius: 999px; background: rgba(255,255,255,0.14); overflow: hidden; }
+.obs-poll-bar-fill { height: 100%; border-radius: 999px; background: var(--obs-accent, #e63946); transition: width 0.35s ease; }
+.obs-poll-foot { font-family: var(--font-mono); font-size: 14px; opacity: 0.8; margin-top: 6px; }
+
+/* Giveaway Banner & Winner Card */
+.obs-giveaway {
+  position: absolute; left: 50%; top: 44px; transform: translateX(-50%);
+  z-index: 18; padding: 14px 28px; border-radius: 16px;
   background: rgba(12, 13, 18, 0.88);
+  border: 2px solid #f5b942;
+  box-shadow: 0 14px 42px rgba(0, 0, 0, 0.55);
+  color: #fff; text-align: center; display: none;
+}
+.obs-giveaway-kicker { font-family: var(--font-mono); font-size: 15px; letter-spacing: 0.16em; color: #f5b942; font-weight: 800; }
+.obs-giveaway-main { font-family: var(--font-display); font-size: 32px; font-weight: 800; margin-top: 2px; }
+
+/* On-stream Rule Alert Card (with optional GIF / Video media) */
+.obs-alert-card {
+  position: absolute; left: 50%; top: 32%; transform: translate(-50%, -50%) scale(0.85);
+  z-index: 30; max-width: 78%; min-width: 440px; text-align: center;
+  padding: 26px 40px; border-radius: 22px;
+  background: rgba(12, 13, 18, 0.9);
   border: 3px solid var(--obs-accent, #e63946);
   box-shadow: 0 22px 70px rgba(0, 0, 0, 0.65), 0 0 40px rgba(230, 57, 70, 0.35);
   opacity: 0; pointer-events: none;
   transition: opacity 0.28s ease, transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
-.obs-alert-card.show {
-  opacity: 1; transform: translate(-50%, -50%) scale(1);
-}
+.obs-alert-card.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+.obs-alert-media { margin: 0 auto 14px; max-width: 420px; max-height: 280px; border-radius: 14px; overflow: hidden; display: none; }
+.obs-alert-media img, .obs-alert-media video { max-width: 420px; max-height: 280px; display: block; margin: 0 auto; border-radius: 14px; object-fit: contain; }
 .obs-alert-kicker {
   font-family: var(--font-mono); font-size: 19px; font-weight: 700; letter-spacing: 0.22em;
   text-transform: uppercase; margin-bottom: 8px;
 }
 .obs-alert-main {
-  font-family: var(--font-display); font-size: 54px; font-weight: 700; line-height: 1.12; color: #fff;
+  font-family: var(--font-display); font-size: 52px; font-weight: 700; line-height: 1.12; color: #fff;
   text-shadow: 0 3px 16px rgba(0,0,0,0.65);
 }
 
@@ -149,10 +255,8 @@ body.obs-mode #panel {
   text-shadow: 0 3px 18px rgba(0, 0, 0, 0.65);
 }
 .obs-race-track { height: 34px; }
-
 .obs-milestone {
-  position: absolute; left: 50%; top: 36%;
-  transform: translate(-50%, -50%);
+  position: absolute; left: 50%; top: 36%; transform: translate(-50%, -50%);
   font-size: 104px; font-weight: 900; letter-spacing: 0.04em;
   white-space: nowrap; opacity: 0; pointer-events: none; z-index: 20;
   text-shadow: 0 4px 30px rgba(0, 0, 0, 0.65);
@@ -172,23 +276,64 @@ body.obs-mode #panel {
   padding: 16px 20px; border-radius: 16px;
   background: rgba(12, 13, 18, 0.72);
   border: 2px solid rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(8px);
-  text-align: left; z-index: 15;
+  backdrop-filter: blur(8px); text-align: left; z-index: 15;
 }
 .obs-board-list { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
-.obs-board-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  font-size: 28px; font-weight: 800; line-height: 1.3;
-}
-.obs-board-rank {
-  display: inline-block; width: 34px; text-align: center; font-size: 22px;
-  opacity: 0.85;
-}
+.obs-board-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 28px; font-weight: 800; line-height: 1.3; }
+.obs-board-rank { display: inline-block; width: 34px; text-align: center; font-size: 22px; opacity: 0.85; }
 .obs-board-user { flex: 1; font-family: var(--font-display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .obs-board-coins { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: #ffd166; }
 .obs-board-empty { font-size: 24px; font-weight: 700; opacity: 0.7; }
 
-/* Screen shake for big gifts */
+/* Spin Wheel (?game=wheel) */
+.obs-wheel-wrap {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; gap: 22px; z-index: 15;
+}
+.obs-wheel-canvas { display: block; filter: drop-shadow(0 20px 55px rgba(0, 0, 0, 0.65)); }
+.obs-wheel-result {
+  padding: 14px 32px; border-radius: 16px;
+  background: rgba(12, 13, 18, 0.88);
+  border: 3px solid var(--obs-accent, #e63946);
+  font-family: var(--font-display); font-size: 40px; font-weight: 800; color: #fff;
+  text-align: center; min-width: 360px;
+}
+
+/* Subathon Timer (?game=timer) */
+.obs-timer-card {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  z-index: 15; padding: 36px 64px; border-radius: 26px;
+  background: rgba(12, 13, 18, 0.86);
+  border: 3px solid var(--obs-accent, #e63946);
+  box-shadow: 0 24px 68px rgba(0, 0, 0, 0.65);
+  text-align: center; color: #fff; min-width: 620px;
+}
+.obs-timer-kicker {
+  font-family: var(--font-mono); font-size: 22px; font-weight: 800; letter-spacing: 0.22em;
+  text-transform: uppercase; opacity: 0.85; margin-bottom: 10px;
+}
+.obs-timer-clock {
+  font-family: var(--font-mono); font-size: 132px; font-weight: 800; line-height: 1;
+  font-variant-numeric: tabular-nums; letter-spacing: 0.04em;
+  text-shadow: 0 4px 26px rgba(0,0,0,0.6);
+}
+.obs-timer-rates {
+  font-family: var(--font-mono); font-size: 18px; opacity: 0.8; margin-top: 16px;
+}
+.obs-timer-bump {
+  position: absolute; left: 50%; top: -28px; transform: translateX(-50%);
+  font-family: var(--font-display); font-size: 44px; font-weight: 900; color: #3dd68c;
+  text-shadow: 0 3px 16px rgba(0,0,0,0.85); pointer-events: none; opacity: 0;
+}
+@keyframes obs-bump-rise {
+  0%   { opacity: 0; transform: translate(-50%, 16px) scale(0.85); }
+  18%  { opacity: 1; transform: translate(-50%, -10px) scale(1.06); }
+  75%  { opacity: 1; transform: translate(-50%, -42px) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -70px) scale(0.95); }
+}
+.obs-bump-in { animation: obs-bump-rise 1.9s ease-out both; }
+
+/* Screen shake */
 @keyframes obs-shake {
   0%, 100% { translate: 0 0; }
   20% { translate: -10px 6px; }
@@ -198,18 +343,23 @@ body.obs-mode #panel {
 }
 .obs-shaking { animation: obs-shake 0.36s ease; }
 
-/* Vertical 9:16 (1080x1920) TikTok LIVE layout — avoids native TikTok UI */
+/* Vertical 9:16 (1080x1920) TikTok LIVE layout */
 .obs-vertical .obs-likes { left: 42px; top: 210px; }
 .obs-vertical .obs-follow { right: 42px; top: 210px; }
 .obs-vertical .obs-goal { left: 42px; right: 42px; bottom: auto; top: 315px; }
+.obs-vertical .obs-chat { left: 42px; right: 150px; width: auto; top: 470px; max-height: 460px; }
 .obs-vertical .obs-gift { left: 42px; right: 150px; bottom: 560px; }
 .obs-vertical .obs-featured { left: 42px; right: 150px; bottom: 670px; transform: none; max-width: none; text-align: left; }
+.obs-vertical .obs-poll { left: 42px; right: 150px; width: auto; top: auto; bottom: 660px; }
+.obs-vertical .obs-giveaway { top: 200px; width: 86%; }
 .obs-vertical .obs-race { left: 42px; right: 42px; width: auto; transform: none; top: 320px; bottom: auto; }
 .obs-vertical .obs-race-total { font-size: 52px; }
 .obs-vertical .obs-milestone { font-size: 76px; top: 44%; }
 .obs-vertical .obs-board { left: 42px; right: 42px; top: 210px; width: auto; }
 .obs-vertical .obs-alert-card { min-width: 0; width: 88%; top: 38%; }
 .obs-vertical .obs-alert-main { font-size: 42px; }
+.obs-vertical .obs-timer-card { min-width: 0; width: 88%; padding: 28px 24px; }
+.obs-vertical .obs-timer-clock { font-size: 92px; }
 
 /* TikTok Safe-Zone alignment guide (?safezone=1) */
 .obs-sz {
@@ -229,12 +379,14 @@ body.obs-mode #panel {
 .obs-light .obs-race,
 .obs-light .obs-board { color: #101418 !important; }
 .obs-light .obs-corner { text-shadow: 0 2px 14px rgba(255, 255, 255, 0.65); }
-.obs-light .obs-goal-text { color: #101418 !important; text-shadow: none; }
+.obs-light .obs-goal-text, .obs-light .obs-subgoals { color: #101418 !important; text-shadow: none; }
 .obs-light .obs-goal-track { background: rgba(0, 0, 0, 0.12); border-color: rgba(0, 0, 0, 0.25); }
 .obs-light .obs-gift-text,
 .obs-light .obs-featured,
-.obs-light .obs-board {
-  background: rgba(255, 255, 255, 0.86);
+.obs-light .obs-board,
+.obs-light .obs-poll,
+.obs-light .obs-chat-row {
+  background: rgba(255, 255, 255, 0.88);
   border-color: rgba(0, 0, 0, 0.18);
   color: #101418 !important;
   text-shadow: none;
@@ -380,7 +532,6 @@ function makeGiftDropPhysics(canvas, w, h, { isLight, getAccent }) {
       user: String(drop.user || '').slice(0, 12),
       coins: Number(drop.coins) || 1,
       big,
-      alpha: 1,
     });
     while (bodies.length > MAX_BODIES) bodies.shift();
     if (!rafId) step();
@@ -390,7 +541,6 @@ function makeGiftDropPhysics(canvas, w, h, { isLight, getAccent }) {
     ctx.clearRect(0, 0, w, h);
     const accent = getAccent() || '#e63946';
 
-    // Integrate + wall/floor collisions
     for (const b of bodies) {
       b.vy += GRAVITY;
       b.vx *= FRICTION;
@@ -414,7 +564,6 @@ function makeGiftDropPhysics(canvas, w, h, { isLight, getAccent }) {
       }
     }
 
-    // Circle-circle stacking & bounce resolution (2 solver passes)
     for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < bodies.length; i++) {
         for (let j = i + 1; j < bodies.length; j++) {
@@ -449,7 +598,6 @@ function makeGiftDropPhysics(canvas, w, h, { isLight, getAccent }) {
       }
     }
 
-    // Draw gift tokens
     for (const b of bodies) {
       ctx.save();
       ctx.translate(b.x, b.y);
@@ -492,6 +640,151 @@ function makeGiftDropPhysics(canvas, w, h, { isLight, getAccent }) {
   return { spawn };
 }
 
+// -- 60fps Canvas Spin Wheel Engine ---------------------------------------
+
+function makeSpinWheelRenderer(canvas, size, { onDone }) {
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  let slices = DEFAULT_WHEEL_SLICES.map((s) => ({ ...s }));
+  let angle = 0; // radians
+  let spinning = false;
+  let rafId = null;
+
+  function sliceSpans() {
+    const total = slices.reduce((a, s) => a + Math.max(0.1, Number(s.weight) || 1), 0);
+    let cursor = 0;
+    return slices.map((s) => {
+      const span = (Math.max(0.1, Number(s.weight) || 1) / total) * Math.PI * 2;
+      const out = { ...s, start: cursor, end: cursor + span, mid: cursor + span / 2 };
+      cursor += span;
+      return out;
+    });
+  }
+
+  function draw() {
+    const cx = size / 2;
+    const cy = size / 2;
+    const r = size * 0.44;
+    ctx.clearRect(0, 0, size, size);
+
+    const spans = sliceSpans();
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+
+    for (const sl of spans) {
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, r, sl.start, sl.end);
+      ctx.closePath();
+      ctx.fillStyle = sl.color || '#e63946';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(10,12,18,0.85)';
+      ctx.stroke();
+
+      ctx.save();
+      ctx.rotate(sl.mid);
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `800 ${Math.round(size * 0.038)}px "Space Grotesk", -apple-system, sans-serif`;
+      ctx.shadowColor = 'rgba(0,0,0,0.65)';
+      ctx.shadowBlur = 6;
+      ctx.fillText(String(sl.label).slice(0, 18), r - 24, 0);
+      ctx.restore();
+    }
+
+    // Outer chrome ring + pegs
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 6, 0, Math.PI * 2);
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    for (const sl of spans) {
+      const px = Math.cos(sl.start) * (r + 5);
+      const py = Math.sin(sl.start) * (r + 5);
+      ctx.beginPath();
+      ctx.arc(px, py, 6, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffd166';
+      ctx.fill();
+    }
+
+    // Center hub
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.065, 0, Math.PI * 2);
+    ctx.fillStyle = '#11131a';
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.restore();
+
+    // Pointer triangle at 12 o'clock (-Math.PI / 2)
+    ctx.save();
+    ctx.translate(cx, cy - r - 10);
+    ctx.beginPath();
+    ctx.moveTo(0, 34);
+    ctx.lineTo(-22, -14);
+    ctx.lineTo(22, -14);
+    ctx.closePath();
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#11131a';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function setSlices(next) {
+    if (Array.isArray(next) && next.length > 0) {
+      slices = next;
+      if (!spinning) draw();
+    }
+  }
+
+  function spinTo(spin) {
+    if (!spin) return;
+    const spans = sliceSpans();
+    const targetIdx = Math.max(0, Math.min(spans.length - 1, Number(spin.index) || 0));
+    const sl = spans[targetIdx];
+    // Pointer is at -Math.PI/2; we want sl.mid + finalAngle ≡ -Math.PI/2 (mod 2π)
+    const desiredMod = ((-Math.PI / 2 - sl.mid) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+    const currentMod = ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    let delta = desiredMod - currentMod;
+    if (delta <= 0) delta += Math.PI * 2;
+    const extraTurns = 6 * Math.PI * 2;
+    const startAngle = angle;
+    const endAngle = startAngle + extraTurns + delta;
+    const duration = 4400;
+    const t0 = performance.now();
+    spinning = true;
+    cancelAnimationFrame(rafId);
+
+    function frame(now) {
+      const p = Math.min(1, (now - t0) / duration);
+      // Cubic ease-out
+      const ease = 1 - Math.pow(1 - p, 3);
+      angle = startAngle + (endAngle - startAngle) * ease;
+      draw();
+      if (p < 1 && canvas.isConnected) {
+        rafId = requestAnimationFrame(frame);
+      } else {
+        spinning = false;
+        angle = endAngle;
+        draw();
+        onDone?.(spin, sl);
+      }
+    }
+    rafId = requestAnimationFrame(frame);
+  }
+
+  draw();
+  return { setSlices, spinTo, draw };
+}
+
 registerTool('overlay-live', {
   title: 'Overlay Live',
   group: 'LIVE',
@@ -509,8 +802,10 @@ registerTool('overlay-live', {
     const game = params.game;
 
     let brand = getBrand();
-    let goalTarget = readGoalFallback();
+    let goals = { diamonds: readGoalFallback(), followers: 50, likes: 10000 };
     let gamesCfg = readGamesFallback();
+    let moderation = { blockedUsers: [], blockedWords: [], blockLinks: false, featuredAutoHideSec: 12 };
+    let lastGiveawayWinnerTs = 0;
 
     // -- Stage -------------------------------------------------------------
     const stage = document.createElement('div');
@@ -531,36 +826,137 @@ registerTool('overlay-live', {
     };
     window.addEventListener('resize', onResize);
 
-    // FX canvas for confetti bursts (always present)
+    // FX canvas for confetti bursts
     const fxCanvas = document.createElement('canvas');
     fxCanvas.className = 'obs-fx-canvas';
     const confetti = makeConfetti(fxCanvas, DESIGN_W, DESIGN_H);
     stage.appendChild(fxCanvas);
 
-    // On-stream Rule Alert Card (works in both widget & game modes!)
+    // On-stream Rule Alert Card (with rich media GIF/video support)
     const alertCard = document.createElement('div');
     alertCard.className = 'obs-alert-card';
+    const alertMedia = document.createElement('div');
+    alertMedia.className = 'obs-alert-media';
     const alertKicker = document.createElement('div');
     alertKicker.className = 'obs-alert-kicker';
     const alertMain = document.createElement('div');
     alertMain.className = 'obs-alert-main';
-    alertCard.append(alertKicker, alertMain);
+    alertCard.append(alertMedia, alertKicker, alertMain);
     stage.appendChild(alertCard);
 
     let alertHideTimer = null;
     function showStreamAlert(a) {
-      if (!a || !a.text) return;
+      if (!a || (!a.text && !a.mediaUrl)) return;
       const accent = brand.accent || '#e63946';
       alertCard.style.setProperty('--obs-accent', accent);
       alertKicker.style.color = accent;
       alertKicker.textContent = a.gift ? a.gift.toUpperCase() + (a.diamonds ? ' · ' + a.diamonds + ' 💎' : '') : 'LIVE ALERT';
-      alertMain.textContent = a.text;
+      alertMain.textContent = a.text || '';
+
+      alertMedia.replaceChildren();
+      if (a.mediaUrl && typeof a.mediaUrl === 'string' && a.mediaUrl.startsWith('/media/')) {
+        if (a.mediaType === 'video') {
+          const vid = document.createElement('video');
+          vid.src = a.mediaUrl;
+          vid.autoplay = true;
+          vid.muted = true;
+          vid.playsInline = true;
+          vid.loop = true;
+          alertMedia.appendChild(vid);
+        } else {
+          const img = document.createElement('img');
+          img.src = a.mediaUrl;
+          img.alt = '';
+          alertMedia.appendChild(img);
+        }
+        alertMedia.style.display = 'block';
+      } else {
+        alertMedia.style.display = 'none';
+      }
+
       alertCard.classList.add('show');
       if (a.confetti) confetti.burst(accent);
       clearTimeout(alertHideTimer);
       alertHideTimer = setTimeout(() => {
         alertCard.classList.remove('show');
+        setTimeout(() => { alertMedia.replaceChildren(); alertMedia.style.display = 'none'; }, 300);
       }, Math.max(1, Number(a.seconds) || 4) * 1000);
+    }
+
+    // Live Poll Overlay (available in standard widget mode)
+    const pollCard = document.createElement('div');
+    pollCard.className = 'obs-poll';
+    stage.appendChild(pollCard);
+
+    function renderPollOverlay(poll) {
+      if (game || !poll || !poll.question || (!poll.active && !(poll.total > 0))) {
+        pollCard.style.display = 'none';
+        return;
+      }
+      pollCard.style.setProperty('--obs-accent', brand.accent || '#e63946');
+      pollCard.replaceChildren();
+      const k = document.createElement('div');
+      k.className = 'obs-w-label';
+      k.style.fontSize = '14px';
+      k.textContent = poll.active ? 'LIVE POLL · TYPE !vote 1–' + (poll.options?.length || 2) : 'POLL RESULTS';
+      const q = document.createElement('div');
+      q.className = 'obs-poll-q';
+      q.textContent = poll.question;
+      pollCard.append(k, q);
+      (poll.options || []).forEach((opt, i) => {
+        const wrap = document.createElement('div');
+        wrap.className = 'obs-poll-opt';
+        const hd = document.createElement('div');
+        hd.className = 'obs-poll-opt-head';
+        const lbl = document.createElement('span');
+        lbl.textContent = `${i + 1}. ${opt.label}`;
+        const pct = document.createElement('span');
+        pct.textContent = `${opt.pct || 0}%`;
+        hd.append(lbl, pct);
+        const bar = document.createElement('div');
+        bar.className = 'obs-poll-bar';
+        const bf = document.createElement('div');
+        bf.className = 'obs-poll-bar-fill';
+        bf.style.width = (opt.pct || 0) + '%';
+        bar.appendChild(bf);
+        wrap.append(hd, bar);
+        pollCard.appendChild(wrap);
+      });
+      const foot = document.createElement('div');
+      foot.className = 'obs-poll-foot';
+      foot.textContent = `${poll.total || 0} total vote${poll.total === 1 ? '' : 's'}`;
+      pollCard.appendChild(foot);
+      pollCard.style.display = 'block';
+    }
+
+    // Giveaway Overlay
+    const giveawayCard = document.createElement('div');
+    giveawayCard.className = 'obs-giveaway';
+    stage.appendChild(giveawayCard);
+
+    function renderGiveawayOverlay(g) {
+      if (game || !g || (!g.active && !g.winner)) {
+        giveawayCard.style.display = 'none';
+        return;
+      }
+      giveawayCard.replaceChildren();
+      const kicker = document.createElement('div');
+      kicker.className = 'obs-giveaway-kicker';
+      const main = document.createElement('div');
+      main.className = 'obs-giveaway-main';
+      if (g.winner && g.winner.user) {
+        kicker.textContent = '🎉 GIVEAWAY WINNER';
+        main.textContent = '@' + g.winner.user;
+        if (g.winner.ts && g.winner.ts !== lastGiveawayWinnerTs) {
+          lastGiveawayWinnerTs = g.winner.ts;
+          confetti.burst(brand.accent || '#f5b942');
+        }
+      } else {
+        kicker.textContent = `GIVEAWAY OPEN · ${g.entrantsCount || 0} ENTERED`;
+        main.textContent = `Type ${g.keyword || '!enter'} in chat`;
+      }
+      giveawayCard.append(kicker, main);
+      giveawayCard.style.display = 'block';
     }
 
     // Optional TikTok Safe-Zone guide (?safezone=1)
@@ -577,7 +973,7 @@ registerTool('overlay-live', {
       stage.append(szTop, szBot, szRight);
     }
 
-    // -- Corner widgets (when not in game mode) ----------------------------
+    // -- Corner widgets & Live Chat Box (when not in game mode) ------------
     const likesBox = document.createElement('div');
     likesBox.className = 'obs-corner obs-likes';
     const likesText = document.createElement('div');
@@ -595,6 +991,9 @@ registerTool('overlay-live', {
     followName.textContent = 'waiting...';
     followBox.append(followLabel, followName);
 
+    const chatBox = document.createElement('div');
+    chatBox.className = 'obs-chat theme-' + (params.chatTheme || 'cards');
+
     const giftBox = document.createElement('div');
     giftBox.className = 'obs-corner obs-gift';
     const giftText = document.createElement('div');
@@ -603,6 +1002,8 @@ registerTool('overlay-live', {
     giftBox.appendChild(giftText);
 
     let diamonds = 0;
+    let followersCount = 0;
+    let likesSum = 0;
     const goalBox = document.createElement('div');
     goalBox.className = 'obs-goal';
     const goalText = document.createElement('div');
@@ -612,7 +1013,9 @@ registerTool('overlay-live', {
     const goalFill = document.createElement('div');
     goalFill.className = 'obs-goal-fill';
     goalTrack.appendChild(goalFill);
-    goalBox.append(goalText, goalTrack);
+    const subGoalsEl = document.createElement('div');
+    subGoalsEl.className = 'obs-subgoals';
+    goalBox.append(goalText, goalTrack, subGoalsEl);
 
     const featuredBox = document.createElement('div');
     featuredBox.className = 'obs-corner obs-featured';
@@ -627,9 +1030,12 @@ registerTool('overlay-live', {
     featuredBox.append(featuredLabel, featuredUser, featuredTextEl);
 
     function renderGoal() {
-      const pct = Math.min(100, (diamonds / Math.max(1, goalTarget)) * 100);
-      goalText.textContent = 'GOAL ' + diamonds.toLocaleString() + ' / ' + goalTarget.toLocaleString() + ' diamonds';
+      const pct = Math.min(100, (diamonds / Math.max(1, goals.diamonds)) * 100);
+      goalText.textContent = 'GOAL ' + diamonds.toLocaleString() + ' / ' + goals.diamonds.toLocaleString() + ' diamonds';
       goalFill.style.width = pct + '%';
+      subGoalsEl.textContent =
+        `FOLLOWERS ${followersCount.toLocaleString()} / ${goals.followers.toLocaleString()}   ·   ` +
+        `LIKES ${likesSum.toLocaleString()} / ${goals.likes.toLocaleString()}`;
     }
 
     function renderFeatured(item) {
@@ -637,7 +1043,10 @@ registerTool('overlay-live', {
         featuredBox.style.display = 'none';
         return;
       }
-      featuredUser.textContent = item.user || '';
+      featuredUser.replaceChildren();
+      const pb = makePlatformBadge(item.platform);
+      if (pb) featuredUser.appendChild(pb);
+      featuredUser.appendChild(document.createTextNode(item.user || ''));
       featuredTextEl.textContent = String(item.text).slice(0, 300);
       featuredBox.style.display = '';
       featuredBox.classList.remove('obs-gift-in');
@@ -652,12 +1061,31 @@ registerTool('overlay-live', {
       giftText.classList.add('obs-gift-in');
     }
 
-    let applyBrandColors = () => {
+    function pushChatMessage(ev) {
+      if (!checkModeration(ev, moderation).allowed) return;
+      const row = document.createElement('div');
+      row.className = 'obs-chat-row';
+      const pb = makePlatformBadge(ev.platform);
+      if (pb) row.appendChild(pb);
+      const u = document.createElement('span');
+      u.className = 'obs-chat-user';
+      u.style.color = ev.color || brand.accent || '#e63946';
+      u.textContent = (ev.user || 'viewer') + ':';
+      const t = document.createElement('span');
+      t.textContent = String(ev.text || '').slice(0, 220);
+      row.append(u, t);
+      chatBox.appendChild(row);
+      const maxMsgs = Math.max(3, Math.min(12, params.max || 8));
+      while (chatBox.children.length > maxMsgs) chatBox.removeChild(chatBox.firstChild);
+    }
+
+    const applyBrandColors = () => {
       const accent = brand.accent || '#e63946';
       const txt = brand.textColor || '#ffffff';
       for (const box of [likesBox, followBox, giftBox, goalBox, featuredBox]) {
         box.style.color = txt;
       }
+      stage.style.setProperty('--obs-accent', accent);
       goalFill.style.background = accent;
       featuredBox.style.borderColor = accent;
       giftText.style.borderColor = accent;
@@ -666,6 +1094,7 @@ registerTool('overlay-live', {
     if (!game) {
       if (show('likes')) stage.appendChild(likesBox);
       if (show('follow')) stage.appendChild(followBox);
+      if (show('chat')) stage.appendChild(chatBox);
       if (show('gift')) stage.appendChild(giftBox);
       if (show('goal')) stage.appendChild(goalBox);
       if (show('featured')) stage.appendChild(featuredBox);
@@ -676,6 +1105,7 @@ registerTool('overlay-live', {
 
     // -- Game or Widget wiring ---------------------------------------------
     let onStateUpdate = () => {};
+    let latestState = null;
 
     if (game === 'likerace') {
       let currentGoal = gamesCfg.likeGoal;
@@ -705,14 +1135,11 @@ registerTool('overlay-live', {
         raceFill.style.background = brand.accent || '#e63946';
         flash.style.color = brand.accent || '#e63946';
       }
-
       function renderRace() {
         const p = race.progress();
-        raceTotal.textContent =
-          Math.round(p * currentGoal).toLocaleString() + ' / ' + currentGoal.toLocaleString() + ' likes';
+        raceTotal.textContent = Math.round(p * currentGoal).toLocaleString() + ' / ' + currentGoal.toLocaleString() + ' likes';
         raceFill.style.width = p * 100 + '%';
       }
-
       function flashMilestone(text) {
         flash.textContent = text;
         flash.classList.remove('obs-milestone-in');
@@ -773,7 +1200,6 @@ registerTool('overlay-live', {
         boardBox.style.color = brand.textColor || '#ffffff';
         boardBox.style.borderColor = brand.accent || '#e63946';
       }
-
       function renderBoard() {
         boardList.replaceChildren();
         const rows = drop.top(boardN);
@@ -814,12 +1240,7 @@ registerTool('overlay-live', {
       const offDropEvents = onEvent((ev) => {
         if (!stage.isConnected) { offDropEvents(); return; }
         if (ev.type !== 'gift') return;
-        drop.onGift({
-          user: ev.user,
-          gift: ev.gift,
-          diamonds: ev.diamonds,
-          count: ev.count,
-        });
+        drop.onGift({ user: ev.user, gift: ev.gift, diamonds: ev.diamonds, count: ev.count });
         for (const d of drop.drops()) {
           physics.spawn(d);
           if ((Number(d.coins) || 0) >= 100) {
@@ -831,11 +1252,94 @@ registerTool('overlay-live', {
         }
         renderBoard();
       });
+    } else if (game === 'wheel') {
+      const wrap = document.createElement('div');
+      wrap.className = 'obs-wheel-wrap';
+      const wCanvas = document.createElement('canvas');
+      wCanvas.className = 'obs-wheel-canvas';
+      const resultBanner = document.createElement('div');
+      resultBanner.className = 'obs-wheel-result';
+      resultBanner.textContent = 'SPIN WHEEL READY';
+      wrap.append(wCanvas, resultBanner);
+      stage.appendChild(wrap);
+
+      let lastSpinId = null;
+      const wheel = makeSpinWheelRenderer(wCanvas, isVertical ? 760 : 720, {
+        onDone(spin, sl) {
+          resultBanner.textContent = `🎉 ${(sl && sl.label) || spin.label} (via ${spin.by || 'Host'})`;
+          confetti.burst((sl && sl.color) || brand.accent);
+        },
+      });
+
+      onStateUpdate = () => {
+        resultBanner.style.borderColor = brand.accent || '#e63946';
+        if (latestState && latestState.wheel && Array.isArray(latestState.wheel.slices)) {
+          wheel.setSlices(latestState.wheel.slices);
+        }
+      };
+
+      const offSpin = busOn('bridge-wheel-spin', (spin) => {
+        if (!stage.isConnected) { offSpin(); return; }
+        if (!spin || spin.id === lastSpinId) return;
+        lastSpinId = spin.id;
+        resultBanner.textContent = `Spinning for ${spin.by || 'Host'}...`;
+        wheel.spinTo(spin);
+      });
+    } else if (game === 'timer') {
+      let timerState = { running: false, remainingSec: 1800, endsAt: null, label: 'SUBATHON TIMER', secPerFollow: 30, secPerSub: 300, secPerDiamond: 1, lastBump: null };
+      let lastBumpId = null;
+
+      const card = document.createElement('div');
+      card.className = 'obs-timer-card';
+      const bumpEl = document.createElement('div');
+      bumpEl.className = 'obs-timer-bump';
+      const kicker = document.createElement('div');
+      kicker.className = 'obs-timer-kicker';
+      const clock = document.createElement('div');
+      clock.className = 'obs-timer-clock';
+      const rates = document.createElement('div');
+      rates.className = 'obs-timer-rates';
+      card.append(bumpEl, kicker, clock, rates);
+      stage.appendChild(card);
+
+      function renderClock() {
+        const rem = timerState.running && timerState.endsAt
+          ? Math.max(0, Math.ceil((timerState.endsAt - Date.now()) / 1000))
+          : Math.max(0, Math.floor(timerState.remainingSec || 0));
+        kicker.textContent = (timerState.label || 'SUBATHON TIMER') + (timerState.running ? ' · LIVE' : ' · PAUSED');
+        clock.textContent = formatClock(rem);
+        rates.textContent = `Follow +${timerState.secPerFollow}s  ·  Sub +${timerState.secPerSub}s  ·  Diamond +${timerState.secPerDiamond}s`;
+        card.style.borderColor = brand.accent || '#e63946';
+      }
+
+      const tickId = setInterval(() => {
+        if (!stage.isConnected) { clearInterval(tickId); return; }
+        renderClock();
+      }, 250);
+
+      onStateUpdate = () => {
+        if (latestState && latestState.timer) {
+          timerState = { ...timerState, ...latestState.timer };
+          if (timerState.lastBump && timerState.lastBump.id && timerState.lastBump.id !== lastBumpId) {
+            lastBumpId = timerState.lastBump.id;
+            const sec = Number(timerState.lastBump.sec) || 0;
+            bumpEl.textContent = `${sec > 0 ? '+' : ''}${sec}s · ${timerState.lastBump.reason || ''}`;
+            bumpEl.classList.remove('obs-bump-in');
+            void bumpEl.offsetWidth;
+            bumpEl.classList.add('obs-bump-in');
+          }
+        }
+        renderClock();
+      };
+      renderClock();
     } else {
-      let likesSum = 0;
       onStateUpdate = () => {
         applyBrandColors();
         renderGoal();
+        if (latestState) {
+          renderPollOverlay(latestState.poll);
+          renderGiveawayOverlay(latestState.giveaway);
+        }
       };
 
       const offEvents = onEvent((ev) => {
@@ -850,20 +1354,29 @@ registerTool('overlay-live', {
         } else if (ev.type === 'like') {
           likesSum += Number(ev.count) || 0;
           likesText.textContent = 'LIKES ' + likesSum.toLocaleString();
+          renderGoal();
         } else if (ev.type === 'follow') {
+          followersCount += 1;
           followName.textContent = ev.user || 'someone';
+          renderGoal();
+        } else if (ev.type === 'comment') {
+          if (show('chat')) pushChatMessage(ev);
         }
       });
     }
 
-    // -- Live bridge sync subscriptions (instant push, zero polling!) -------
+    // -- Live bridge sync subscriptions ------------------------------------
     function ingestState(st) {
       if (!st || typeof st !== 'object') return;
-      if (st.brand) {
-        brand = applyRemoteBrand(st.brand);
+      latestState = st;
+      if (st.brand) brand = applyRemoteBrand(st.brand);
+      if (st.goals && typeof st.goals === 'object') {
+        goals = { ...goals, ...st.goals };
+      } else if (st.goal && Number.isFinite(Number(st.goal.target)) && Number(st.goal.target) > 0) {
+        goals.diamonds = Math.floor(Number(st.goal.target));
       }
-      if (st.goal && Number.isFinite(Number(st.goal.target)) && Number(st.goal.target) > 0) {
-        goalTarget = Math.floor(Number(st.goal.target));
+      if (st.moderation && typeof st.moderation === 'object') {
+        moderation = { ...moderation, ...st.moderation };
       }
       if (st.games && typeof st.games === 'object') {
         const g = Number(st.games.likeGoal);
@@ -873,9 +1386,7 @@ registerTool('overlay-live', {
           board: Number.isFinite(b) && b > 0 ? Math.min(GAME_BOARD_MAX, Math.floor(b)) : gamesCfg.board,
         };
       }
-      if ('featured' in st) {
-        renderFeatured(st.featured);
-      }
+      if ('featured' in st) renderFeatured(st.featured);
       onStateUpdate();
     }
 
@@ -892,7 +1403,6 @@ registerTool('overlay-live', {
       showStreamAlert(a);
     });
 
-    // Hydrate once via HTTP in case the WS connects a beat later
     if (location.protocol === 'http:' || location.protocol === 'https:') {
       fetch('/state')
         .then((r) => (r.ok ? r.json() : null))

@@ -12,8 +12,10 @@ import {
   initSession,
   getState,
   getSounds,
+  getTts,
   getBridgeStatus,
   setGoalTarget,
+  setGoals,
   addRule,
   toggleRule,
   deleteRule,
@@ -24,6 +26,21 @@ import {
   stopAllAudio,
   resetCounters,
   switchBridgeSource,
+  connectPlatform,
+  uploadMedia,
+  deleteMedia,
+  setModeration,
+  blockUser,
+  unblockUser,
+  setTtsConfig,
+  testTts,
+  startPoll,
+  stopPoll,
+  clearPoll,
+  startGiveaway,
+  pickGiveawayWinner,
+  stopGiveaway,
+  clearGiveaway,
   controlObs,
   switchObsScene,
   ruleSummary,
@@ -237,6 +254,40 @@ function ensureStyles() {
   width: 100%; height: 100%; border: 0; display: block; background: transparent;
 }
 .live-actionlog-list { height: 140px; }
+.plat-badge {
+  display: inline-block; padding: 0 5px; border-radius: 4px; margin-right: 6px;
+  font-family: var(--font-mono); font-size: 9.5px; font-weight: 800; letter-spacing: 0.05em;
+  vertical-align: middle; line-height: 1.5;
+}
+.plat-tiktok  { background: #fe2c55; color: #fff; }
+.plat-twitch  { background: #9146ff; color: #fff; }
+.plat-kick    { background: #53fc18; color: #0a0f0a; }
+.plat-youtube { background: #ff0000; color: #fff; }
+.plat-custom  { background: #38bdf8; color: #08121a; }
+.ev-blocked   { opacity: 0.42; text-decoration: line-through; }
+.live-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.live-tab {
+  background: var(--bg); border: 1px solid var(--border); color: var(--muted);
+  border-radius: 7px; padding: 5px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.live-tab.active { border-color: var(--accent); color: #fff; background: var(--accent-dim); }
+.live-media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(126px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.live-media-item {
+  position: relative; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+  padding: 6px; display: flex; flex-direction: column; gap: 4px; align-items: center;
+}
+.live-media-item img, .live-media-item video { width: 100%; height: 68px; object-fit: cover; border-radius: 5px; background: #000; }
+.live-media-name { font-size: 11px; color: var(--muted); width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+.live-poll-bars { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.live-poll-bar-row { font-size: 12.5px; }
+.live-poll-bar-track { height: 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; margin-top: 3px; }
+.live-poll-bar-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.3s ease; }
+.live-chip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
+  background: var(--bg); border: 1px solid var(--border); font-size: 11.5px; color: var(--text);
+}
+.live-chip button { background: none; border: none; color: var(--muted); cursor: pointer; padding: 0; font-size: 12px; }
+.live-chip button:hover { color: var(--accent); }
 `;
   document.head.appendChild(style);
 }
@@ -408,6 +459,67 @@ registerTool('live', {
     srcRow.append(handleIn, keyIn, goLiveBtn, mockBtn, idleBtn, saveConfLbl);
     connCard.appendChild(srcRow);
 
+    // Multi-platform chat connectors (Twitch + Kick — zero API keys!)
+    const multiRow = document.createElement('div');
+    multiRow.className = 'live-row';
+    multiRow.style.marginTop = '10px';
+    const twIn = document.createElement('input');
+    twIn.className = 'live-input';
+    twIn.placeholder = 'Twitch channel (read-only)';
+    twIn.value = (s.meta.platforms && s.meta.platforms.twitch && s.meta.platforms.twitch.channel) || '';
+    twIn.style.width = '180px';
+    const twBtn = document.createElement('button');
+    twBtn.type = 'button';
+    twBtn.className = 'live-btn';
+    twBtn.textContent = 'Join Twitch';
+    const twBadge = document.createElement('span');
+    twBadge.className = 'live-badge';
+    twBadge.textContent = 'TW: off';
+
+    const kkIn = document.createElement('input');
+    kkIn.className = 'live-input';
+    kkIn.placeholder = 'Kick channel';
+    kkIn.value = (s.meta.platforms && s.meta.platforms.kick && s.meta.platforms.kick.channel) || '';
+    kkIn.style.width = '150px';
+    const kkBtn = document.createElement('button');
+    kkBtn.type = 'button';
+    kkBtn.className = 'live-btn';
+    kkBtn.textContent = 'Join Kick';
+    const kkBadge = document.createElement('span');
+    kkBadge.className = 'live-badge';
+    kkBadge.textContent = 'KK: off';
+
+    twBtn.addEventListener('click', async () => {
+      const st = s.meta.platforms && s.meta.platforms.twitch;
+      const disconnect = st && st.state !== 'disconnected' && (!twIn.value.trim() || twIn.value.trim().toLowerCase() === st.channel);
+      const res = await connectPlatform({
+        platform: 'twitch',
+        channel: twIn.value,
+        action: disconnect ? 'disconnect' : 'connect',
+        saveConf: saveConfCb.checked,
+      });
+      if (!res.ok && res.error) { connErr.textContent = res.error; connErr.style.display = ''; }
+      else connErr.style.display = 'none';
+    });
+
+    kkBtn.addEventListener('click', async () => {
+      const st = s.meta.platforms && s.meta.platforms.kick;
+      const disconnect = st && st.state !== 'disconnected' && (!kkIn.value.trim() || kkIn.value.trim().toLowerCase() === st.channel);
+      kkBtn.disabled = true;
+      const res = await connectPlatform({
+        platform: 'kick',
+        channel: kkIn.value,
+        action: disconnect ? 'disconnect' : 'connect',
+        saveConf: saveConfCb.checked,
+      });
+      kkBtn.disabled = false;
+      if (!res.ok && res.error) { connErr.textContent = res.error; connErr.style.display = ''; }
+      else connErr.style.display = 'none';
+    });
+
+    multiRow.append(twIn, twBtn, twBadge, kkIn, kkBtn, kkBadge);
+    connCard.appendChild(multiRow);
+
     const connErr = document.createElement('div');
     connErr.className = 'live-err';
     connErr.style.display = 'none';
@@ -519,7 +631,25 @@ registerTool('live', {
     goalInput.step = '1';
     goalInput.value = String(s.goalTarget);
     goalInput.setAttribute('aria-label', 'goal target in diamonds');
-    goalHead.append(goalText, goalInput);
+    const folGoalLbl = document.createElement('span');
+    folGoalLbl.className = 'live-muted';
+    folGoalLbl.textContent = 'Followers goal:';
+    const folGoalIn = document.createElement('input');
+    folGoalIn.className = 'live-input';
+    folGoalIn.type = 'number';
+    folGoalIn.min = '1';
+    folGoalIn.style.width = '74px';
+    folGoalIn.value = String((s.goals && s.goals.followers) || 50);
+    const likeGoalLbl = document.createElement('span');
+    likeGoalLbl.className = 'live-muted';
+    likeGoalLbl.textContent = 'Likes goal:';
+    const likeGoalIn = document.createElement('input');
+    likeGoalIn.className = 'live-input';
+    likeGoalIn.type = 'number';
+    likeGoalIn.min = '1';
+    likeGoalIn.style.width = '90px';
+    likeGoalIn.value = String((s.goals && s.goals.likes) || 10000);
+    goalHead.append(goalText, goalInput, folGoalLbl, folGoalIn, likeGoalLbl, likeGoalIn);
 
     const track = document.createElement('div');
     track.className = 'live-goal-track';
@@ -554,6 +684,14 @@ registerTool('live', {
     goalInput.addEventListener('change', () => {
       const target = setGoalTarget(goalInput.value);
       goalInput.value = String(target);
+    });
+    folGoalIn.addEventListener('change', () => {
+      const g = setGoals({ followers: folGoalIn.value });
+      folGoalIn.value = String(g.followers);
+    });
+    likeGoalIn.addEventListener('change', () => {
+      const g = setGoals({ likes: likeGoalIn.value });
+      likeGoalIn.value = String(g.likes);
     });
 
     // -- Two-column middle: Live Feed (left) + Soundboard (right) ----------
@@ -623,6 +761,278 @@ registerTool('live', {
     mid.append(feedCard, sbCard);
     root.appendChild(mid);
 
+    // -- Engagement, Media Library, Moderation & TTS Deck ------------------
+    const engCard = document.createElement('div');
+    engCard.className = 'live-card';
+    const engTitle = document.createElement('div');
+    engTitle.className = 'live-section-title';
+    engTitle.textContent = 'ENGAGEMENT, MEDIA ALERTS, MODERATION & TTS';
+    const engTabs = document.createElement('div');
+    engTabs.className = 'live-tabs';
+    let activeEngTab = 'poll';
+    const engPanels = {};
+
+    for (const [id, lbl] of [
+      ['poll', '📊 Live Polls'],
+      ['giveaway', '🎟 Giveaway / Raffle'],
+      ['media', '🎬 GIF / Video Alerts'],
+      ['modtts', '🛡 Moderation & TTS'],
+    ]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'live-tab' + (id === activeEngTab ? ' active' : '');
+      b.dataset.tab = id;
+      b.textContent = lbl;
+      b.addEventListener('click', () => {
+        activeEngTab = id;
+        for (const child of engTabs.children) child.classList.toggle('active', child.dataset.tab === id);
+        for (const [pid, pEl] of Object.entries(engPanels)) pEl.style.display = pid === id ? '' : 'none';
+      });
+      engTabs.appendChild(b);
+      const pane = document.createElement('div');
+      pane.style.display = id === activeEngTab ? '' : 'none';
+      engPanels[id] = pane;
+    }
+
+    // 1. Live Poll Pane
+    const pollQIn = document.createElement('input');
+    pollQIn.className = 'live-input';
+    pollQIn.placeholder = 'Poll question (e.g. Next game?)';
+    pollQIn.style.flex = '1';
+    pollQIn.style.minWidth = '200px';
+    const pollOptsIn = document.createElement('input');
+    pollOptsIn.className = 'live-input';
+    pollOptsIn.placeholder = 'Options comma-separated (e.g. Minecraft, Valorant, Chatting)';
+    pollOptsIn.style.flex = '1.3';
+    pollOptsIn.style.minWidth = '240px';
+    const pollStartBtn = document.createElement('button');
+    pollStartBtn.type = 'button';
+    pollStartBtn.className = 'live-btn primary';
+    pollStartBtn.textContent = 'Start Poll';
+    pollStartBtn.addEventListener('click', () => {
+      const opts = pollOptsIn.value.split(',').map((x) => x.trim()).filter(Boolean);
+      if (opts.length < 2) { emitStatus('enter at least 2 comma-separated options', 'warn'); return; }
+      startPoll({ question: pollQIn.value.trim() || 'Live Poll', options: opts });
+    });
+    const pollStopBtn = document.createElement('button');
+    pollStopBtn.type = 'button';
+    pollStopBtn.className = 'live-btn';
+    pollStopBtn.textContent = 'Close';
+    pollStopBtn.addEventListener('click', () => stopPoll());
+    const pollClearBtn = document.createElement('button');
+    pollClearBtn.type = 'button';
+    pollClearBtn.className = 'live-btn';
+    pollClearBtn.textContent = 'Hide from OBS';
+    pollClearBtn.addEventListener('click', () => clearPoll());
+    const pollRow = document.createElement('div');
+    pollRow.className = 'live-row';
+    pollRow.append(pollQIn, pollOptsIn, pollStartBtn, pollStopBtn, pollClearBtn);
+    const pollLiveView = document.createElement('div');
+    pollLiveView.className = 'live-poll-bars';
+    engPanels.poll.append(pollRow, pollLiveView);
+
+    // 2. Giveaway Pane
+    const gwKwIn = document.createElement('input');
+    gwKwIn.className = 'live-input';
+    gwKwIn.value = s.giveaway.keyword || '!enter';
+    gwKwIn.placeholder = 'Entry keyword (!enter)';
+    gwKwIn.style.width = '140px';
+    const gwWeightIn = document.createElement('input');
+    gwWeightIn.className = 'live-input';
+    gwWeightIn.type = 'number';
+    gwWeightIn.min = '1';
+    gwWeightIn.max = '10';
+    gwWeightIn.value = String(s.giveaway.gifterWeight || 2);
+    gwWeightIn.style.width = '72px';
+    gwWeightIn.title = 'Gifter luck multiplier';
+    const gwOpenBtn = document.createElement('button');
+    gwOpenBtn.type = 'button';
+    gwOpenBtn.className = 'live-btn primary';
+    gwOpenBtn.textContent = 'Open Giveaway';
+    gwOpenBtn.addEventListener('click', () => startGiveaway({ keyword: gwKwIn.value, gifterWeight: Number(gwWeightIn.value) || 2 }));
+    const gwPickBtn = document.createElement('button');
+    gwPickBtn.type = 'button';
+    gwPickBtn.className = 'live-btn warn';
+    gwPickBtn.textContent = '🎉 Pick Winner';
+    gwPickBtn.addEventListener('click', () => {
+      const w = pickGiveawayWinner();
+      if (!w) emitStatus('no entrants yet — viewers type ' + (s.giveaway.keyword || '!enter'), 'warn');
+    });
+    const gwStopBtn = document.createElement('button');
+    gwStopBtn.type = 'button';
+    gwStopBtn.className = 'live-btn';
+    gwStopBtn.textContent = 'Close';
+    gwStopBtn.addEventListener('click', () => stopGiveaway());
+    const gwClearBtn = document.createElement('button');
+    gwClearBtn.type = 'button';
+    gwClearBtn.className = 'live-btn';
+    gwClearBtn.textContent = 'Clear';
+    gwClearBtn.addEventListener('click', () => clearGiveaway());
+    const gwRow = document.createElement('div');
+    gwRow.className = 'live-row';
+    const gwWeightLbl = document.createElement('span');
+    gwWeightLbl.className = 'live-muted';
+    gwWeightLbl.textContent = 'gifter weight ×';
+    gwRow.append(gwKwIn, gwWeightLbl, gwWeightIn, gwOpenBtn, gwPickBtn, gwStopBtn, gwClearBtn);
+    const gwStatus = document.createElement('div');
+    gwStatus.className = 'live-muted';
+    gwStatus.style.marginTop = '10px';
+    engPanels.giveaway.append(gwRow, gwStatus);
+
+    // 3. Media Library Pane (GIF / PNG / WebP / WebM / MP4 alerts)
+    const mediaGrid = document.createElement('div');
+    mediaGrid.className = 'live-media-grid';
+    const mediaDz = document.createElement('div');
+    mediaDz.className = 'live-dropzone';
+    mediaDz.style.marginTop = '0';
+    const mediaDzLbl = document.createElement('span');
+    mediaDzLbl.textContent = 'Drop .gif, .png, .webp, .webm, or .mp4 meme alerts here (attach to any OBS Alert rule below)';
+    const mediaFileIn = document.createElement('input');
+    mediaFileIn.type = 'file';
+    mediaFileIn.accept = '.gif,.png,.webp,.jpg,.jpeg,.webm,.mp4,image/*,video/webm,video/mp4';
+    mediaFileIn.multiple = true;
+    mediaFileIn.style.display = 'none';
+    const mediaUpBtn = document.createElement('button');
+    mediaUpBtn.type = 'button';
+    mediaUpBtn.className = 'live-btn';
+    mediaUpBtn.textContent = '+ Upload media';
+    mediaUpBtn.addEventListener('click', () => mediaFileIn.click());
+    mediaDz.append(mediaDzLbl, mediaUpBtn, mediaFileIn);
+
+    async function handleMediaFiles(files) {
+      for (const f of files || []) {
+        try {
+          await uploadMedia(f);
+          emitStatus('uploaded alert media: ' + f.name, 'ok');
+        } catch (err) {
+          emitStatus('media upload failed: ' + (err && err.message ? err.message : err), 'err');
+        }
+      }
+      renderMediaLibrary();
+      renderThenList();
+    }
+    mediaFileIn.addEventListener('change', () => { handleMediaFiles(mediaFileIn.files); mediaFileIn.value = ''; });
+    mediaDz.addEventListener('dragover', (e) => { e.preventDefault(); mediaDz.classList.add('over'); });
+    mediaDz.addEventListener('dragleave', () => mediaDz.classList.remove('over'));
+    mediaDz.addEventListener('drop', (e) => { e.preventDefault(); mediaDz.classList.remove('over'); handleMediaFiles(e.dataTransfer && e.dataTransfer.files); });
+    engPanels.media.append(mediaGrid, mediaDz);
+
+    // 4. Moderation & TTS Pane
+    const modRow1 = document.createElement('div');
+    modRow1.className = 'live-row';
+    modRow1.style.marginBottom = '8px';
+    const wordsIn = document.createElement('input');
+    wordsIn.className = 'live-input';
+    wordsIn.placeholder = 'Blocked words (comma-separated)';
+    wordsIn.style.flex = '1';
+    wordsIn.value = (s.moderation.blockedWords || []).join(', ');
+    wordsIn.addEventListener('change', () => {
+      setModeration({ blockedWords: wordsIn.value.split(',').map((w) => w.trim()).filter(Boolean) });
+    });
+    const linkLbl = document.createElement('label');
+    linkLbl.className = 'live-muted';
+    linkLbl.style.cssText = 'display:inline-flex;align-items:center;gap:4px;cursor:pointer';
+    const linkCb = document.createElement('input');
+    linkCb.type = 'checkbox';
+    linkCb.checked = Boolean(s.moderation.blockLinks);
+    linkCb.addEventListener('change', () => setModeration({ blockLinks: linkCb.checked }));
+    linkLbl.append(linkCb, document.createTextNode('Block links'));
+    const hideSecLbl = document.createElement('span');
+    hideSecLbl.className = 'live-muted';
+    hideSecLbl.textContent = 'Featured auto-hide (s):';
+    const hideSecIn = document.createElement('input');
+    hideSecIn.className = 'live-input';
+    hideSecIn.type = 'number';
+    hideSecIn.min = '0';
+    hideSecIn.max = '300';
+    hideSecIn.style.width = '68px';
+    hideSecIn.value = String(s.moderation.featuredAutoHideSec ?? 12);
+    hideSecIn.addEventListener('change', () => setModeration({ featuredAutoHideSec: Math.max(0, Number(hideSecIn.value) || 0) }));
+    modRow1.append(wordsIn, linkLbl, hideSecLbl, hideSecIn);
+
+    const blockedChips = document.createElement('div');
+    blockedChips.className = 'live-row';
+    blockedChips.style.marginBottom = '10px';
+
+    const ttsRow = document.createElement('div');
+    ttsRow.className = 'live-row';
+    const ttsOnLbl = document.createElement('label');
+    ttsOnLbl.className = 'live-muted';
+    ttsOnLbl.style.cssText = 'display:inline-flex;align-items:center;gap:4px;cursor:pointer';
+    const ttsOnCb = document.createElement('input');
+    ttsOnCb.type = 'checkbox';
+    ttsOnCb.checked = s.tts.enabled !== false;
+    ttsOnCb.addEventListener('change', () => setTtsConfig({ enabled: ttsOnCb.checked }));
+    ttsOnLbl.append(ttsOnCb, document.createTextNode('TTS enabled'));
+
+    const voiceSel = document.createElement('select');
+    voiceSel.className = 'live-select';
+    voiceSel.style.maxWidth = '190px';
+    function populateVoices() {
+      voiceSel.replaceChildren();
+      const def = document.createElement('option');
+      def.value = '';
+      def.textContent = 'System default voice';
+      voiceSel.appendChild(def);
+      for (const v of getTts().voices()) {
+        const o = document.createElement('option');
+        o.value = v.name;
+        o.textContent = `${v.name} (${v.lang})`;
+        voiceSel.appendChild(o);
+      }
+      voiceSel.value = s.tts.voiceName || '';
+    }
+    populateVoices();
+    if (window.speechSynthesis && 'onvoiceschanged' in window.speechSynthesis) {
+      window.speechSynthesis.onvoiceschanged = populateVoices;
+    }
+    voiceSel.addEventListener('change', () => setTtsConfig({ voiceName: voiceSel.value }));
+
+    const rateIn = document.createElement('input');
+    rateIn.className = 'live-input';
+    rateIn.type = 'number';
+    rateIn.step = '0.1';
+    rateIn.min = '0.5';
+    rateIn.max = '2';
+    rateIn.style.width = '64px';
+    rateIn.value = String(s.tts.rate ?? 1.05);
+    rateIn.title = 'Speech rate (0.5–2.0)';
+    rateIn.addEventListener('change', () => setTtsConfig({ rate: Number(rateIn.value) || 1 }));
+
+    const pitchIn = document.createElement('input');
+    pitchIn.className = 'live-input';
+    pitchIn.type = 'number';
+    pitchIn.step = '0.1';
+    pitchIn.min = '0.5';
+    pitchIn.max = '2';
+    pitchIn.style.width = '64px';
+    pitchIn.value = String(s.tts.pitch ?? 1.0);
+    pitchIn.title = 'Speech pitch (0.5–2.0)';
+    pitchIn.addEventListener('change', () => setTtsConfig({ pitch: Number(pitchIn.value) || 1 }));
+
+    const customTtsIn = document.createElement('input');
+    customTtsIn.className = 'live-input';
+    customTtsIn.placeholder = 'Optional local TTS URL (http://127.0.0.1:...)';
+    customTtsIn.style.flex = '1';
+    customTtsIn.style.minWidth = '190px';
+    customTtsIn.value = s.tts.customUrl || '';
+    customTtsIn.addEventListener('change', () => setTtsConfig({ customUrl: customTtsIn.value.trim() }));
+
+    const testTtsBtn = document.createElement('button');
+    testTtsBtn.type = 'button';
+    testTtsBtn.className = 'live-btn';
+    testTtsBtn.textContent = 'Test Voice';
+    testTtsBtn.addEventListener('click', () => {
+      const res = testTts();
+      if (res === 'no-voices') emitStatus('no browser voices available', 'warn');
+    });
+
+    ttsRow.append(ttsOnLbl, voiceSel, document.createTextNode('rate'), rateIn, document.createTextNode('pitch'), pitchIn, customTtsIn, testTtsBtn);
+    engPanels.modtts.append(modRow1, blockedChips, ttsRow);
+
+    engCard.append(engTitle, engTabs, engPanels.poll, engPanels.giveaway, engPanels.media, engPanels.modtts);
+    root.appendChild(engCard);
+
     // -- Rules Engine Card -------------------------------------------------
     const rulesCard = document.createElement('div');
     rulesCard.className = 'live-card';
@@ -682,8 +1092,11 @@ registerTool('live', {
     for (const [label, make] of [
       ['+ sound', () => ({ do: 'sound', id: 'chime' })],
       ['+ tts', () => ({ do: 'tts', text: 'thanks {user}!' })],
-      ['+ alert (OBS)', () => ({ do: 'alert', text: '{user} sent {gift}!', seconds: 4, confetti: true })],
+      ['+ alert (OBS)', () => ({ do: 'alert', text: '{user} sent {gift}!', seconds: 4, confetti: true, mediaUrl: '', mediaType: '' })],
       ['+ obs scene', () => ({ do: 'obs', scene: (s.obs.scenes && s.obs.scenes[0]) || 'Main' })],
+      ['+ obs source', () => ({ do: 'obs-source', scene: (s.obs.scenes && s.obs.scenes[0]) || 'Main', source: 'Meme Source', enabled: true, seconds: 5 })],
+      ['+ obs filter', () => ({ do: 'obs-filter', source: 'Webcam', filter: 'Blur', enabled: true, seconds: 6 })],
+      ['+ spin wheel', () => ({ do: 'wheel' })],
       ['+ goal bump', () => ({ do: 'goal', amount: 100 })],
     ]) {
       const b = document.createElement('button');
@@ -721,8 +1134,9 @@ registerTool('live', {
     wbCard.appendChild(wbTitle);
 
     const widgetState = {
-      widgets: ['likes', 'follow', 'gift', 'goal', 'featured'],
+      widgets: ['likes', 'follow', 'chat', 'gift', 'goal', 'featured'],
       theme: 'dark',
+      chatTheme: 'cards',
       layout: 'horizontal',
       safezone: false,
     };
@@ -732,8 +1146,9 @@ registerTool('live', {
     const WIDGET_LABELS = [
       ['likes', 'Likes'],
       ['follow', 'Latest Follower'],
+      ['chat', 'Live Chat Box'],
       ['gift', 'Gift Ticker'],
-      ['goal', 'Diamond Goal'],
+      ['goal', 'Multi-Goals Bar'],
       ['featured', 'Featured Comment'],
     ];
     for (const [id, lbl] of WIDGET_LABELS) {
@@ -757,6 +1172,14 @@ registerTool('live', {
     themeSel.className = 'live-select';
     themeSel.innerHTML = '<option value="dark">Dark stream</option><option value="light">Light stream</option>';
     themeSel.addEventListener('change', () => { widgetState.theme = themeSel.value; updateWidgetUrl(); });
+
+    const chatThemeSel = document.createElement('select');
+    chatThemeSel.className = 'live-select';
+    chatThemeSel.innerHTML =
+      '<option value="cards">Chat style: Cards</option>' +
+      '<option value="minimal">Chat style: Minimal transparent</option>' +
+      '<option value="neon">Chat style: Neon border</option>';
+    chatThemeSel.addEventListener('change', () => { widgetState.chatTheme = chatThemeSel.value; updateWidgetUrl(); });
 
     const layoutSel = document.createElement('select');
     layoutSel.className = 'live-select';
@@ -783,7 +1206,7 @@ registerTool('live', {
     const optsRow = document.createElement('div');
     optsRow.className = 'live-row';
     optsRow.style.marginBottom = '10px';
-    optsRow.append(themeSel, layoutSel, szWrap);
+    optsRow.append(themeSel, chatThemeSel, layoutSel, szWrap);
 
     const urlRow = document.createElement('div');
     urlRow.className = 'live-row';
@@ -825,6 +1248,7 @@ registerTool('live', {
       return buildWidgetUrl(origin + '/#/overlay-live', {
         widgets: allSelected ? null : widgetState.widgets,
         theme: widgetState.theme,
+        chatTheme: widgetState.chatTheme,
         layout: widgetState.layout,
         safezone: widgetState.safezone,
       });
@@ -985,6 +1409,25 @@ registerTool('live', {
             secs.style.width = '64px';
             secs.value = String(a.seconds ?? 4);
             secs.addEventListener('input', () => { draftThen[idx].seconds = Number(secs.value) || 4; });
+            const mediaSel = document.createElement('select');
+            mediaSel.className = 'live-select';
+            const noneOpt = document.createElement('option');
+            noneOpt.value = '';
+            noneOpt.textContent = 'no media';
+            mediaSel.appendChild(noneOpt);
+            for (const m of s.media || []) {
+              const o = document.createElement('option');
+              o.value = m.url;
+              o.textContent = `${m.kind === 'video' ? '🎥' : '🖼'} ${m.id}`;
+              mediaSel.appendChild(o);
+            }
+            mediaSel.value = a.mediaUrl || '';
+            mediaSel.addEventListener('change', () => {
+              const found = (s.media || []).find((m) => m.url === mediaSel.value);
+              draftThen[idx].mediaUrl = found ? found.url : '';
+              draftThen[idx].mediaType = found ? found.kind : '';
+            });
+
             const confLbl = document.createElement('label');
             confLbl.className = 'live-muted';
             confLbl.style.cssText = 'display:inline-flex;align-items:center;gap:4px;cursor:pointer';
@@ -993,8 +1436,63 @@ registerTool('live', {
             confCb.checked = Boolean(a.confetti);
             confCb.addEventListener('change', () => { draftThen[idx].confetti = confCb.checked; });
             confLbl.append(confCb, document.createTextNode('confetti'));
-            row.append(secs, confLbl);
+            row.append(secs, mediaSel, confLbl);
           }
+        }
+
+        if (a.do === 'obs-source') {
+          const scIn = document.createElement('input');
+          scIn.className = 'live-input';
+          scIn.style.width = '115px';
+          scIn.value = a.scene || '';
+          scIn.placeholder = 'OBS scene';
+          scIn.addEventListener('input', () => { draftThen[idx].scene = scIn.value; });
+          const srcIn = document.createElement('input');
+          srcIn.className = 'live-input';
+          srcIn.style.flex = '1';
+          srcIn.value = a.source || '';
+          srcIn.placeholder = 'Source name (e.g. Meme Overlay)';
+          srcIn.addEventListener('input', () => { draftThen[idx].source = srcIn.value; });
+          const secIn = document.createElement('input');
+          secIn.className = 'live-input';
+          secIn.type = 'number';
+          secIn.min = '0';
+          secIn.style.width = '68px';
+          secIn.value = String(a.seconds ?? 5);
+          secIn.title = 'Auto-revert after seconds (0 = stay toggled)';
+          secIn.addEventListener('input', () => { draftThen[idx].seconds = Number(secIn.value) || 0; });
+          row.append(scIn, srcIn, secIn, document.createTextNode('s'));
+        }
+
+        if (a.do === 'obs-filter') {
+          const srcIn = document.createElement('input');
+          srcIn.className = 'live-input';
+          srcIn.style.width = '130px';
+          srcIn.value = a.source || '';
+          srcIn.placeholder = 'Source (Webcam)';
+          srcIn.addEventListener('input', () => { draftThen[idx].source = srcIn.value; });
+          const fltIn = document.createElement('input');
+          fltIn.className = 'live-input';
+          fltIn.style.flex = '1';
+          fltIn.value = a.filter || '';
+          fltIn.placeholder = 'Filter name (e.g. Blur)';
+          fltIn.addEventListener('input', () => { draftThen[idx].filter = fltIn.value; });
+          const secIn = document.createElement('input');
+          secIn.className = 'live-input';
+          secIn.type = 'number';
+          secIn.min = '0';
+          secIn.style.width = '68px';
+          secIn.value = String(a.seconds ?? 6);
+          secIn.title = 'Auto-revert after seconds (0 = stay toggled)';
+          secIn.addEventListener('input', () => { draftThen[idx].seconds = Number(secIn.value) || 0; });
+          row.append(srcIn, fltIn, secIn, document.createTextNode('s'));
+        }
+
+        if (a.do === 'wheel') {
+          const info = document.createElement('span');
+          info.className = 'live-muted';
+          info.textContent = 'Triggers a live Spin Wheel spin in OBS';
+          row.appendChild(info);
         }
 
         if (a.do === 'obs') {
@@ -1165,20 +1663,39 @@ registerTool('live', {
       }
       for (const ev of s.feed) {
         const line = document.createElement('div');
-        line.className = feedClass(ev.type);
+        line.className = feedClass(ev.type) + (ev._blocked ? ' ev-blocked' : '');
+        const plat = String(ev.platform || '').toLowerCase();
+        const platTag = { tiktok: 'TT', twitch: 'TW', kick: 'KK', youtube: 'YT', custom: 'EX' }[plat] || '';
+        const makePlatSpan = () => {
+          if (!platTag) return null;
+          const b = document.createElement('span');
+          b.className = 'plat-badge plat-' + plat;
+          b.textContent = platTag;
+          return b;
+        };
         if (ev.type === 'comment') {
           line.classList.add('ev-flex');
           const span = document.createElement('span');
-          span.textContent = feedLine(ev);
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'live-feature-btn';
-          btn.title = 'Spotlight this comment on the OBS overlay';
-          btn.textContent = '★';
-          btn.addEventListener('click', () => featureComment(ev.user, ev.text).catch(() => {}));
-          line.append(span, btn);
+          const pb = makePlatSpan();
+          if (pb) span.appendChild(pb);
+          span.appendChild(document.createTextNode(feedLine(ev) + (ev._blocked ? ` [${ev._blocked}]` : '')));
+          const starBtn = document.createElement('button');
+          starBtn.type = 'button';
+          starBtn.className = 'live-feature-btn';
+          starBtn.title = 'Spotlight this comment on the OBS overlay';
+          starBtn.textContent = '★';
+          starBtn.addEventListener('click', () => featureComment(ev.user, ev.text, ev.platform || '').catch(() => {}));
+          const banBtn = document.createElement('button');
+          banBtn.type = 'button';
+          banBtn.className = 'live-feature-btn';
+          banBtn.title = 'Block @' + (ev.user || '') + ' from OBS chat & TTS';
+          banBtn.textContent = '🚫';
+          banBtn.addEventListener('click', () => blockUser(ev.user));
+          line.append(span, starBtn, banBtn);
         } else {
-          line.textContent = feedLine(ev);
+          const pb = makePlatSpan();
+          if (pb) line.appendChild(pb);
+          line.appendChild(document.createTextNode(feedLine(ev)));
         }
         feedList.appendChild(line);
       }
@@ -1191,6 +1708,107 @@ registerTool('live', {
         d.textContent = item.ts + ' · ' + item.text;
         logList.appendChild(d);
       }
+    }
+
+    function renderMediaLibrary() {
+      mediaGrid.replaceChildren();
+      for (const m of s.media || []) {
+        const item = document.createElement('div');
+        item.className = 'live-media-item';
+        if (m.kind === 'video') {
+          const v = document.createElement('video');
+          v.src = m.url;
+          v.muted = true;
+          v.loop = true;
+          v.autoplay = true;
+          v.playsInline = true;
+          item.appendChild(v);
+        } else {
+          const img = document.createElement('img');
+          img.src = m.url;
+          img.alt = m.id;
+          item.appendChild(img);
+        }
+        const nm = document.createElement('div');
+        nm.className = 'live-media-name';
+        nm.textContent = m.id;
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'live-pad-del';
+        del.textContent = '×';
+        del.title = 'Delete media';
+        del.addEventListener('click', () => deleteMedia(m.filename).catch(() => {}));
+        item.append(nm, del);
+        mediaGrid.appendChild(item);
+      }
+    }
+
+    function renderEngagement() {
+      // Multi-platform badges
+      const p = (s.meta && s.meta.platforms) || {};
+      const tw = p.twitch || { state: 'disconnected', channel: '' };
+      const kk = p.kick || { state: 'disconnected', channel: '' };
+      twBadge.textContent = tw.state === 'connected' ? `TW: #${tw.channel}` : `TW: ${tw.state}`;
+      twBadge.className = 'live-badge' + (tw.state === 'connected' ? ' ok' : '');
+      twBtn.textContent = tw.state === 'connected' ? 'Leave Twitch' : 'Join Twitch';
+      kkBadge.textContent = kk.state === 'connected' ? `KK: ${kk.channel}` : `KK: ${kk.state}`;
+      kkBadge.className = 'live-badge' + (kk.state === 'connected' ? ' ok' : '');
+      kkBtn.textContent = kk.state === 'connected' ? 'Leave Kick' : 'Join Kick';
+
+      // Poll live view
+      pollLiveView.replaceChildren();
+      if (s.poll && s.poll.question && (s.poll.active || s.poll.total > 0)) {
+        const head = document.createElement('div');
+        head.className = 'live-muted';
+        head.textContent = `${s.poll.active ? '● LIVE' : 'CLOSED'} — "${s.poll.question}" (${s.poll.total} votes · viewers type !vote 1..${s.poll.options.length})`;
+        pollLiveView.appendChild(head);
+        s.poll.options.forEach((opt, i) => {
+          const r = document.createElement('div');
+          r.className = 'live-poll-bar-row';
+          r.textContent = `${i + 1}. ${opt.label} — ${opt.votes} (${opt.pct}%)`;
+          const tr = document.createElement('div');
+          tr.className = 'live-poll-bar-track';
+          const fl = document.createElement('div');
+          fl.className = 'live-poll-bar-fill';
+          fl.style.width = (opt.pct || 0) + '%';
+          tr.appendChild(fl);
+          r.appendChild(tr);
+          pollLiveView.appendChild(r);
+        });
+      }
+
+      // Giveaway live status
+      if (s.giveaway && s.giveaway.winner && s.giveaway.winner.user) {
+        gwStatus.textContent = `🎉 Winner: @${s.giveaway.winner.user} (from ${s.giveaway.entrantsCount} entrants) — click Pick Winner to reroll.`;
+      } else if (s.giveaway && s.giveaway.active) {
+        gwStatus.textContent = `● OPEN — Viewers type "${s.giveaway.keyword}" in chat (${s.giveaway.entrantsCount} entered so far).`;
+      } else {
+        gwStatus.textContent = 'No active giveaway. Set a keyword and click Open Giveaway.';
+      }
+
+      // Blocked users chips
+      blockedChips.replaceChildren();
+      const blocked = (s.moderation && s.moderation.blockedUsers) || [];
+      if (blocked.length > 0) {
+        const lbl = document.createElement('span');
+        lbl.className = 'live-muted';
+        lbl.textContent = 'Blocked users:';
+        blockedChips.appendChild(lbl);
+        for (const u of blocked) {
+          const chip = document.createElement('span');
+          chip.className = 'live-chip';
+          chip.appendChild(document.createTextNode('@' + u));
+          const x = document.createElement('button');
+          x.type = 'button';
+          x.textContent = '×';
+          x.title = 'Unblock @' + u;
+          x.addEventListener('click', () => unblockUser(u));
+          chip.appendChild(x);
+          blockedChips.appendChild(chip);
+        }
+      }
+
+      renderMediaLibrary();
     }
 
     function renderObsDeck() {
@@ -1248,6 +1866,10 @@ registerTool('live', {
       fill.style.width = pct + '%';
       goalText.textContent = 'GOAL ' + s.stats.diamonds.toLocaleString() + ' / ' + s.goalTarget.toLocaleString() + ' diamonds (' + Math.floor(pct) + '%)';
       if (document.activeElement !== goalInput) goalInput.value = String(s.goalTarget);
+      if (s.goals) {
+        if (document.activeElement !== folGoalIn) folGoalIn.value = String(s.goals.followers);
+        if (document.activeElement !== likeGoalIn) likeGoalIn.value = String(s.goals.likes);
+      }
 
       followerEl.textContent = s.latestFollower || '—';
       topEl.textContent = s.topGifter.user
@@ -1269,6 +1891,7 @@ registerTool('live', {
       }
 
       renderObsDeck();
+      renderEngagement();
       renderFeed();
       renderRules();
       renderActionLog();
@@ -1302,7 +1925,7 @@ registerTool('live', {
     const offSession = busOn('session:updated', ({ kind } = {}) => {
       if (!root.isConnected) { offSession(); return; }
       renderAll();
-      if (kind === 'obs' || kind === 'sounds') renderThenList();
+      if (kind === 'obs' || kind === 'sounds' || kind === 'media') renderThenList();
     });
     const offBrand = busOn('brand:changed', () => {
       if (!root.isConnected) { offBrand(); return; }

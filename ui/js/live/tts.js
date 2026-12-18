@@ -1,72 +1,118 @@
-// SHOWDECK — speech queue (Phase 3). Browser-only module.
+// SHOWDECK — speech queue (Browser-only module).
 //
-// makeTts() wraps speechSynthesis with a bounded queue: at most 5 pending
-// utterances — when a sixth arrives the OLDEST pending one is dropped and
-// the drop is reported (console + the queue's own accounting). speak()
-// quietly returns the string 'no-voices' when the browser has no voices
-// at all (headless/locked-down environments) instead of throwing.
+// makeTts() wraps Web Speech API with a bounded sequential queue (max 8 pending),
+// supports voiceName, rate, pitch, maxChars, AND an optional loopback customUrl
+// (e.g. local Piper / Kokoro / OpenAI-compatible /v1/audio/speech TTS server).
 
-const MAX_PENDING = 5;
+const MAX_PENDING = 8;
 
 export function makeTts() {
   const synth = typeof window !== 'undefined' && window.speechSynthesis ? window.speechSynthesis : null;
-  const queue = []; // pending { text, rate, voiceName }
+  const queue = [];
   let speaking = false;
+  let activeAudio = null;
 
-  /**
-   * Current voices as plain {name, lang} objects (never the live objects).
-   * @returns {Array<{name: string, lang: string}>}
-   */
   function voices() {
     if (!synth) return [];
-    return synth.getVoices().map((v) => ({ name: v.name, lang: v.lang }));
+    try {
+      return synth.getVoices().map((v) => ({ name: v.name, lang: v.lang }));
+    } catch {
+      return [];
+    }
+  }
+
+  function finish() {
+    speaking = false;
+    activeAudio = null;
+    pump();
+  }
+
+  async function speakCustom(item) {
+    try {
+      const res = await fetch(item.customUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          input: item.text,
+          text: item.text,
+          voice: item.voiceName || 'default',
+          speed: item.rate,
+        }),
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      activeAudio = audio;
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        finish();
+      };
+      audio.onerror = () => {
+        URL.revokeObjectURL(url);
+        speakWebSpeech(item);
+      };
+      await audio.play();
+    } catch {
+      speakWebSpeech(item);
+    }
+  }
+
+  function speakWebSpeech(item) {
+    if (!synth || voices().length === 0) {
+      finish();
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(item.text);
+    utterance.rate = item.rate;
+    utterance.pitch = item.pitch;
+    const voice = synth.getVoices().find((v) => v.name === item.voiceName);
+    if (voice) utterance.voice = voice;
+    utterance.onend = finish;
+    utterance.onerror = finish;
+    synth.speak(utterance);
   }
 
   function pump() {
     if (speaking || queue.length === 0) return;
     const item = queue.shift();
-    const utterance = new SpeechSynthesisUtterance(item.text);
-    utterance.rate = item.rate;
-    const voice = synth.getVoices().find((v) => v.name === item.voiceName);
-    if (voice) utterance.voice = voice;
     speaking = true;
-    utterance.onend = () => {
-      speaking = false;
-      pump();
-    };
-    utterance.onerror = () => {
-      speaking = false;
-      pump();
-    };
-    synth.speak(utterance);
+    if (item.customUrl && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(item.customUrl)) {
+      speakCustom(item);
+    } else {
+      speakWebSpeech(item);
+    }
   }
 
-  /**
-   * Queue an utterance. rate defaults to 1.1; voiceName picks a voice.
-   * Returns 'no-voices' (quietly, nothing queued) when no voices exist.
-   * @param {string} text
-   * @param {{rate?: number, voiceName?: string}} [opts]
-   * @returns {string} 'no-voices' | 'queued'
-   */
   function speak(text, opts = {}) {
-    if (!synth || voices().length === 0) return 'no-voices';
+    const customUrl = typeof opts.customUrl === 'string' ? opts.customUrl.trim() : '';
+    const hasCustom = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(customUrl);
+    if (!hasCustom && (!synth || voices().length === 0)) return 'no-voices';
+    const maxChars = Number.isFinite(Number(opts.maxChars)) ? Math.max(20, Math.min(500, Math.floor(Number(opts.maxChars)))) : 200;
+    const cleanText = String(text ?? '').trim().slice(0, maxChars);
+    if (!cleanText) return 'empty';
     queue.push({
-      text: String(text ?? ''),
-      rate: typeof opts.rate === 'number' && opts.rate > 0 ? opts.rate : 1.1,
+      text: cleanText,
+      rate: typeof opts.rate === 'number' && opts.rate >= 0.5 && opts.rate <= 2.0 ? opts.rate : 1.05,
+      pitch: typeof opts.pitch === 'number' && opts.pitch >= 0.5 && opts.pitch <= 2.0 ? opts.pitch : 1.0,
       voiceName: typeof opts.voiceName === 'string' ? opts.voiceName : null,
+      customUrl: hasCustom ? customUrl : '',
     });
     while (queue.length > MAX_PENDING) {
-      const dropped = queue.shift(); // drop the OLDEST pending utterance
+      const dropped = queue.shift();
       console.warn('[tts] queue full (max ' + MAX_PENDING + ') — dropped: "' + dropped.text + '"');
     }
     pump();
     return 'queued';
   }
 
-  /** Drop everything: the pending queue and any utterance in flight. */
   function clear() {
     queue.length = 0;
     speaking = false;
+    if (activeAudio) {
+      try { activeAudio.pause(); } catch { /* ignore */ }
+      activeAudio = null;
+    }
     if (synth) synth.cancel();
   }
 

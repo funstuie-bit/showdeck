@@ -16,12 +16,13 @@ export function connect(handle, { emit, status, signApiKey } = {}) {
   });
   // Register listeners BEFORE connect(): the initial signing response can
   // emit events before the connect() promise resolves (per 2.6.0 docs).
-  conn.on(WebcastEvent.CHAT, e => emit(normChat(e)));
-  conn.on(WebcastEvent.GIFT, e => emit(normGift(e)));
-  conn.on(WebcastEvent.LIKE, e => emit(normLike(e)));
-  if (WebcastEvent.FOLLOW)    conn.on(WebcastEvent.FOLLOW,    e => emit(normFollow(e)));
-  if (WebcastEvent.SHARE)     conn.on(WebcastEvent.SHARE,     e => emit(normShare(e)));
-  if (WebcastEvent.SUBSCRIBE) conn.on(WebcastEvent.SUBSCRIBE, e => emit(normSubscribe(e)));
+  const tag = (ev) => ({ platform: 'tiktok', ...ev });
+  conn.on(WebcastEvent.CHAT, e => emit(tag(normChat(e))));
+  conn.on(WebcastEvent.GIFT, e => emit(tag(normGift(e))));
+  conn.on(WebcastEvent.LIKE, e => emit(tag(normLike(e))));
+  if (WebcastEvent.FOLLOW)    conn.on(WebcastEvent.FOLLOW,    e => emit(tag(normFollow(e))));
+  if (WebcastEvent.SHARE)     conn.on(WebcastEvent.SHARE,     e => emit(tag(normShare(e))));
+  if (WebcastEvent.SUBSCRIBE) conn.on(WebcastEvent.SUBSCRIBE, e => emit(tag(normSubscribe(e))));
   if (ControlEvent.ERROR) {
     conn.on(ControlEvent.ERROR, e => emit({ type: 'system', text: 'error: ' + (e?.info ?? 'unknown'), ts: now() }));
   }

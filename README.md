@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Local-first creator studio for live streamers.</strong><br>
-  Overlays, scenes, thumbnails, TikTok LIVE &amp; OBS control, 2D-physics stream games, and spike-scoring clip tools — running 100% on your machine. No account, no cloud, no telemetry.
+  Multi-platform chat (TikTok LIVE, Twitch &amp; Kick), OBS scene/source/filter automation, Spin Wheel, Subathon Timer, Live Polls, Giveaways, GIF/video alerts, overlays &amp; clip tools — running 100% on your machine. No account, no cloud, no telemetry.
 </p>
 
 <p align="center">
@@ -23,13 +23,13 @@
 
 ## Install
 
-* **macOS (Apple Silicon & Intel):** Download the `.dmg` from [**GitHub Releases**](https://github.com/funstuie-bit/showdeck/releases), drag **SHOWDECK.app** to **Applications**, and open it. *(Before Apple notarization, right-click → Open on first launch.)*
+* **macOS (Apple Silicon & Intel):** Download the `.dmg` from [**GitHub Releases**](https://github.com/funstuie-bit/showdeck/releases), drag **SHOWDECK.app** to **Applications**, and open it. *(Before Apple notarisation, right-click → Open on first launch.)*
 * **Windows:** Download the `.zip` from [**GitHub Releases**](https://github.com/funstuie-bit/showdeck/releases), extract, and double-click **Start SHOWDECK.bat**.
 
-Once open, connect your TikTok `@handle`, optional [EulerStream](https://eulerstream.dev) API key, or **OBS WebSocket** right inside the **Live Panel** — or click **Rehearse in Mock Mode** to try everything offline. Quit anytime with the **Stop the SHOWDECK server** button on the Launchpad.
+Once open, connect your **TikTok** `@handle` (with optional [EulerStream](https://eulerstream.dev) API key), join your **Twitch** or **Kick** chat with zero API keys, and link **OBS WebSocket** right inside the **Live Panel** — or click **Rehearse in Mock Mode** to try everything offline. Quit anytime with the **Stop the SHOWDECK server** button on the Launchpad.
 
 <details>
-<summary><strong>Developers: Run from source, CLI flags, Homebrew &amp; packaging</strong></summary>
+<summary><strong>Developers: Run from source, CLI flags, local ingest API, Homebrew &amp; packaging</strong></summary>
 
 <br>
 
@@ -39,16 +39,23 @@ Once open, connect your TikTok `@handle`, optional [EulerStream](https://eulerst
 ```
 Or pass flags directly (CLI flags override `showdeck.conf`):
 ```sh
-node bridge/src/index.js --handle yourhandle --key <eulerstream-key> --obs 127.0.0.1:4455
+node bridge/src/index.js --handle yourhandle --twitch yourtwitch --kick yourkick --key <eulerstream-key> --obs 127.0.0.1:4455
 ```
 
-**Run tests (145 unit & integration tests):**
+**Push external chat/events locally (YouTube, custom bots, browser extensions):**
+```sh
+curl -X POST http://127.0.0.1:7777/api/ingest \
+  -H "Content-Type: application/json" \
+  -d '{"platform":"youtube","type":"comment","user":"sam","text":"hello from youtube!"}'
+```
+
+**Run tests (156 unit & integration tests):**
 ```sh
 node --test bridge/tests/
 ```
 
-**Build installers / Homebrew / Apple notarization:**
-* Local macOS `.dmg`: `sh scripts/package.sh 0.4.0`
+**Build installers / Homebrew / Apple notarisation:**
+* Local macOS `.dmg`: `sh scripts/package.sh 0.5.0`
 * Automated cross-platform releases: push a `v*` tag (`.github/workflows/release.yml`)
 * Homebrew Cask & Apple Developer signing guide: [docs/INSTALL-AND-SIGNING.md](docs/INSTALL-AND-SIGNING.md)
 
@@ -61,6 +68,16 @@ node --test bridge/tests/
 <table>
   <tr>
     <td width="50%">
+      <img src="docs/screenshots/overlay-chat-poll.png" alt="Multi-Platform OBS Overlay with Live Chat, Poll & Giveaway"><br>
+      <sub><strong>OBS Overlay</strong> — multi-platform Live Chat Box (<code>TT</code>/<code>TW</code>/<code>KK</code>/<code>YT</code>), Live Polls, Giveaways, Multi-Goals &amp; Featured Comments</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/games-giftdrop.png" alt="Spin Wheel, Subathon Timer & Stream Games"><br>
+      <sub><strong>Interactive Games &amp; Timers</strong> — weighted Spin Wheel, Subathon Timer, Like Race &amp; 2D-physics Gift Drop</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
       <img src="docs/screenshots/home-launchpad.png" alt="Home Launchpad"><br>
       <sub><strong>Home Launchpad</strong> — pre-stream checklist, recent session logs &amp; quick rehearsal</sub>
     </td>
@@ -71,22 +88,12 @@ node --test bridge/tests/
   </tr>
   <tr>
     <td width="50%">
-      <img src="docs/screenshots/games-giftdrop.png" alt="2D Physics Gift Drop"><br>
-      <sub><strong>Live Overlay Games</strong> — Like Race &amp; 2D-physics Gift Drop with live preview</sub>
-    </td>
-    <td width="50%">
       <img src="docs/screenshots/clips-spikes.png" alt="Clips Hype-Spike Waveform"><br>
       <sub><strong>Clips Planner</strong> — clickable hype-spike waveform &amp; plain-text ffmpeg cut scripts</sub>
     </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <img src="docs/screenshots/brand-kit.png" alt="Brand Kit"><br>
-      <sub><strong>Brand Kit</strong> — colors, logo &amp; 6 social handles synced live to OBS &amp; editors</sub>
-    </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/overlay-vertical-tiktok.png" alt="9:16 Vertical TikTok OBS Overlay" width="240"><br>
-      <sub><strong>9:16 TikTok OBS Overlay</strong> — live alerts, confetti &amp; safe-zone alignment guide</sub>
+      <sub><strong>9:16 TikTok OBS Overlay</strong> — GIF/video alerts, confetti &amp; safe-zone alignment guide</sub>
     </td>
   </tr>
 </table>
@@ -98,10 +105,10 @@ node --test bridge/tests/
 | Tool | What it does |
 | :--- | :--- |
 | **Launchpad** | Pre-stream checklist (Brand, Source, OBS, Rules), one-click Mock Mode, and recent session logs. |
-| **Brand Kit** | Channel name, tagline, logo, accent/text colors & 6 social handles — dynamically themes the studio and syncs live to OBS. |
+| **Brand Kit** | Channel name, tagline, logo, accent/text colours & 6 social handles — dynamically themes the studio and syncs live to OBS. |
 | **Overlay / Scene / Thumbnail** | Shared visual editor with 20 overlay presets, scene templates, live chroma/wall keying, 7 bundled creator fonts, corner resize handles, snap guides, text outline/shadow/pill FX, and 16:9 / 9:16 PNG export. |
-| **Live Panel** | Persistent session counters & continuous gift/comment rules (sound, TTS, OBS scene switch, goal bump, on-stream alerts + confetti), OBS Scene Deck, StreamDeck-style custom soundboard (keys `1–9`) + panic mute, featured comments, and a visual OBS Widget Builder. |
-| **OBS Overlay & Games** | Transparent 1920×1080 or 1080×1920 (`?layout=vertical`) browser source synced live over WebSocket, plus Like Race & 60fps 2D-physics Gift Drop mini-games. |
+| **Live Panel** | Unified multi-platform feed (**TikTok LIVE** + anonymous **Twitch** IRC + **Kick** Pusher + local `/api/ingest`), multi-goals (Diamonds, Followers, Likes), **Live Polls** (`!vote`), **Giveaway / Raffle Picker** (`!enter` with gifter luck boost), **GIF/WebM/MP4 Media Alert Library**, **Moderation** (one-click block user, word filter, link blocker, featured auto-hide), **TTS voice & local URL controls**, continuous rules engine (sound, TTS, media alerts, OBS scenes, timed **OBS source toggles & filters**, Spin Wheel trigger), StreamDeck soundboard (keys `1–9`) + panic mute, and a visual **OBS Widget Builder** with 3 chat box themes (`cards`, `minimal`, `neon`). |
+| **Games & Timers** | Transparent 1920×1080 or 1080×1920 (`?layout=vertical`) OBS browser sources for **Spin Wheel** (`?game=wheel`), **Subathon Timer** (`?game=timer` — auto-adds time on follows/subs/diamonds), **Like Race** (`?game=likerace`), and 60fps **2D-physics Gift Drop** (`?game=giftdrop`). |
 | **Clips, Post & Calendar** | Visual hype-spike waveform + `ffmpeg` cut scripts, multi-platform character/ad-safety post checker, and drag-and-drop weekly calendar with `.ics` export. |
 | **Safety** | Plain-text Mac/Linux/Windows port-audit scripts to verify SHOWDECK stays strictly loopback-only. |
 
@@ -109,7 +116,7 @@ node --test bridge/tests/
 
 ## Security & Honest Limits
 
-* **Loopback-only by construction:** The bridge hard-refuses to bind anything except `127.0.0.1`, enforces loopback `Origin` + `X-Requested-With` on control routes, and keeps all static/sound/session serving path-traversal safe. Nothing leaves your machine except the TikTok LIVE connection itself.
+* **Loopback-only by construction:** The bridge hard-refuses to bind anything except `127.0.0.1`, enforces loopback `Origin` + `X-Requested-With` on control routes, validates custom audio/media extensions, and keeps all file serving path-traversal safe.
 * **TikTok LIVE protocol:** Uses an unofficial community connector quarantined in `bridge/src/tiktok.js`. Free-tier room lookups can be IP-gated by TikTok; an EulerStream API key makes connects reliable.
 * **No keystroke injection:** `do:keys` rule actions are intentionally disabled so a rule can never type into arbitrary OS windows.
 

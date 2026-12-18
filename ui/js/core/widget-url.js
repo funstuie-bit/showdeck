@@ -10,10 +10,12 @@
 // junk input yields defaults, never a throw.
 
 /** The only widget names the widgets param accepts. */
-export const WIDGET_NAMES = ['likes', 'follow', 'gift', 'goal', 'featured'];
+export const WIDGET_NAMES = ['likes', 'follow', 'gift', 'goal', 'featured', 'chat'];
 
 /** The only games the game param accepts. */
-const GAMES = ['likerace', 'giftdrop'];
+const GAMES = ['likerace', 'giftdrop', 'wheel', 'timer'];
+
+const CHAT_THEMES = ['cards', 'minimal', 'neon'];
 
 const MAX_FLOOR = 1;
 const MAX_CEIL = 60;
@@ -112,19 +114,24 @@ export function buildWidgetUrl(base, opts) {
 
   if (o.layout === 'vertical') parts.push('layout=vertical');
   if (o.safezone === true) parts.push('safezone=1');
+  if (o.chatTheme && o.chatTheme !== 'cards' && CHAT_THEMES.includes(o.chatTheme)) {
+    parts.push(`chatTheme=${o.chatTheme}`);
+  }
 
   return parts.length > 0 ? `${base}?${parts.join('&')}` : base;
 }
 
 /**
- * Extended parser for overlay-live: includes layout ('horizontal' | 'vertical')
- * and safezone (boolean) alongside the core parseWidgetUrl contract.
+ * Extended parser for overlay-live: includes layout ('horizontal' | 'vertical'),
+ * safezone (boolean), and chatTheme ('cards' | 'minimal' | 'neon') alongside
+ * the core parseWidgetUrl contract.
  * @param {string} search
  */
 export function parseOverlayOptions(search) {
   const core = parseWidgetUrl(search);
   let layout = 'horizontal';
   let safezone = false;
+  let chatTheme = 'cards';
   try {
     let q = typeof search === 'string' ? search : '';
     const qAt = q.indexOf('?');
@@ -135,8 +142,10 @@ export function parseOverlayOptions(search) {
     if (params.get('layout') === 'vertical') layout = 'vertical';
     const sz = params.get('safezone');
     if (sz === '1' || sz === 'true') safezone = true;
+    const ct = params.get('chatTheme');
+    if (CHAT_THEMES.includes(ct)) chatTheme = ct;
   } catch {
     // keep defaults
   }
-  return { ...core, layout, safezone };
+  return { ...core, layout, safezone, chatTheme };
 }

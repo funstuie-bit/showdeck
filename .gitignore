@@ -15,7 +15,8 @@ showdeck-safety-report.html
 # bun build cache junk
 .*.bun-build
 
-# synced local bridge state and custom sound effects
+# synced local bridge state and custom sound/media effects
 showdeck-state.json
 sounds/
+media/
 bridge/package-lock.json

@@ -18,10 +18,12 @@ import { makeLog } from './log.js';
 import { startMock } from './mock.js';
 import { makeStateStore } from './state.js';
 import { makeObsManager } from './obs.js';
+import { connectTwitch } from './twitch.js';
+import { connectKick } from './kick.js';
 
 const DEFAULT_PORT = 7777;
 const DEFAULT_MOCK_RATE = 0.5; // events per second
-export const APP_VERSION = '0.4.0';
+export const APP_VERSION = '0.5.0';
 
 /** Standard writable per-user data directory when running as a packaged app. */
 export function defaultPackagedDataDir(platform = process.platform, env = process.env, home = homedir()) {
@@ -50,6 +52,8 @@ function parseArgs(argv) {
     switch (flag) {
       case '--handle':    args.handle = argv[++i]; break;
       case '--key':       args.key = argv[++i]; break;
+      case '--twitch':    args.twitch = argv[++i]; break;
+      case '--kick':      args.kick = argv[++i]; break;
       case '--port':      args.port = Number(argv[++i]); break;
       case '--obs':       args.obs = argv[++i]; break;
       case '--obs-pass':  args.obsPass = argv[++i]; break;
@@ -95,6 +99,8 @@ function readConf(dir) {
       switch (key) {
         case 'handle': out.handle = val || undefined; break;
         case 'key': out.key = val || undefined; break;
+        case 'twitch': out.twitch = val || undefined; break;
+        case 'kick': out.kick = val || undefined; break;
         case 'obs': out.obs = val || undefined; break;
         case 'obs-pass': out.obsPass = val || undefined; break;
         case 'mock': out.mock = /^(true|1|yes)$/i.test(val); break;
@@ -117,6 +123,8 @@ function writeConf(dir, settings) {
     '# SHOWDECK local settings (saved from UI; gitignored — do not share)',
     settings.handle ? `handle=${settings.handle}` : '# handle=',
     settings.key ? `key=${settings.key}` : '# key=',
+    settings.twitch ? `twitch=${settings.twitch}` : '# twitch=',
+    settings.kick ? `kick=${settings.kick}` : '# kick=',
     `mock=${settings.mock ? 'true' : 'false'}`,
     `mock-rate=${settings.mockRate}`,
     `port=${settings.port}`,
@@ -158,6 +166,8 @@ async function main() {
     mockRate: cli.mockRate ?? conf.mockRate ?? DEFAULT_MOCK_RATE,
     handle: cli.handle ?? conf.handle,
     key: cli.key ?? conf.key,
+    twitch: cli.twitch ?? conf.twitch,
+    kick: cli.kick ?? conf.kick,
     obs: cli.obs ?? conf.obs,
     obsPass: cli.obsPass ?? conf.obsPass,
     mock: cli.mock ?? conf.mock ?? false,
@@ -176,6 +186,7 @@ async function main() {
 
   const sessionsDir = join(dataDir, 'sessions');
   const soundsDir = join(dataDir, 'sounds');
+  const mediaDir = join(dataDir, 'media');
   const stateStore = makeStateStore({ filePath: join(dataDir, 'showdeck-state.json') });
 
   // Active source tracking (can be switched dynamically from the UI!)
@@ -187,6 +198,14 @@ async function main() {
   let lastSourceError = null;
   let stopActiveSource = null;
   let log = makeLog(dataDir, args.handle);
+
+  // Simultaneous multi-platform chat connectors (Twitch + Kick alongside TikTok)
+  const platformsState = {
+    twitch: { state: 'disconnected', channel: args.twitch || '', error: null },
+    kick: { state: 'disconnected', channel: args.kick || '', error: null },
+  };
+  let twitchConn = null;
+  let kickConn = null;
 
   let broadcastRef = () => 0;
 
@@ -203,6 +222,19 @@ async function main() {
     }
   }
 
+  function stopAllPlatforms() {
+    if (twitchConn) {
+      try { twitchConn.disconnect(); } catch { /* ignore */ }
+      twitchConn = null;
+    }
+    if (kickConn) {
+      try { kickConn.disconnect(); } catch { /* ignore */ }
+      kickConn = null;
+    }
+    platformsState.twitch.state = 'disconnected';
+    platformsState.kick.state = 'disconnected';
+  }
+
   function statusSnapshot() {
     return {
       version: APP_VERSION,
@@ -214,7 +246,107 @@ async function main() {
       mockRate: currentMockRate,
       lastError: lastSourceError,
       obs: obsManager.status(),
+      platforms: {
+        twitch: { ...platformsState.twitch },
+        kick: { ...platformsState.kick },
+      },
     };
+  }
+
+  function saveCurrentConf() {
+    const obsSt = obsManager.status();
+    try {
+      writeConf(dataDir, {
+        handle: currentHandle,
+        key: currentKey,
+        twitch: platformsState.twitch.channel,
+        kick: platformsState.kick.channel,
+        mock: currentMode === 'mock',
+        mockRate: currentMockRate,
+        port: args.port,
+        obs: args.obs || (obsSt.state !== 'disconnected' ? `${obsSt.host}:${obsSt.port}` : ''),
+        obsPass: args.obsPass || '',
+      });
+    } catch (e) {
+      console.warn('[conf] could not save showdeck.conf:', e && e.message ? e.message : e);
+    }
+  }
+
+  function emitLiveEvent(ev) {
+    broadcastRef(ev);
+    log.append(ev);
+  }
+
+  async function configurePlatform({ platform, channel, action, saveConf } = {}) {
+    const p = String(platform || '').toLowerCase();
+    if (p !== 'twitch' && p !== 'kick') {
+      return { ok: false, error: 'Unsupported platform (use twitch or kick)', status: statusSnapshot() };
+    }
+    if (action === 'disconnect' || !String(channel || '').trim()) {
+      if (p === 'twitch' && twitchConn) {
+        try { twitchConn.disconnect(); } catch { /* ignore */ }
+        twitchConn = null;
+      }
+      if (p === 'kick' && kickConn) {
+        try { kickConn.disconnect(); } catch { /* ignore */ }
+        kickConn = null;
+      }
+      platformsState[p] = { state: 'disconnected', channel: '', error: null };
+      if (saveConf) saveCurrentConf();
+      broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
+      return { ok: true, status: statusSnapshot() };
+    }
+
+    const clean = String(channel).trim().toLowerCase().replace(/^[@#]/, '');
+    platformsState[p] = { state: 'connecting', channel: clean, error: null };
+    broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
+
+    if (p === 'twitch') {
+      if (twitchConn) {
+        try { twitchConn.disconnect(); } catch { /* ignore */ }
+        twitchConn = null;
+      }
+      try {
+        twitchConn = connectTwitch(clean, {
+          emit: emitLiveEvent,
+          status(st) {
+            platformsState.twitch.state = st;
+            broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
+          },
+        });
+        console.log(`[twitch] joining #${clean}`);
+        if (saveConf) saveCurrentConf();
+        return { ok: true, status: statusSnapshot() };
+      } catch (err) {
+        const msg = err && err.message ? err.message : String(err);
+        platformsState.twitch = { state: 'error', channel: clean, error: msg };
+        broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
+        return { ok: false, error: msg, status: statusSnapshot() };
+      }
+    }
+
+    // Kick
+    if (kickConn) {
+      try { kickConn.disconnect(); } catch { /* ignore */ }
+      kickConn = null;
+    }
+    try {
+      kickConn = await connectKick(clean, {
+        emit: emitLiveEvent,
+        status(st) {
+          platformsState.kick.state = st;
+          broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
+        },
+      });
+      console.log(`[kick] subscribed to ${clean} (chatroom ${kickConn.chatroomId})`);
+      if (saveConf) saveCurrentConf();
+      return { ok: true, status: statusSnapshot() };
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      platformsState.kick = { state: 'error', channel: clean, error: msg };
+      broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
+      return { ok: false, error: msg, status: statusSnapshot() };
+    }
   }
 
   function announceSource(label) {
@@ -281,22 +413,7 @@ async function main() {
       console.log('[source] switched to idle');
     }
 
-    if (saveConf) {
-      const obsSt = obsManager.status();
-      try {
-        writeConf(dataDir, {
-          handle: currentHandle,
-          key: currentKey,
-          mock: currentMode === 'mock',
-          mockRate: currentMockRate,
-          port: args.port,
-          obs: args.obs || (obsSt.state !== 'disconnected' ? `${obsSt.host}:${obsSt.port}` : ''),
-          obsPass: args.obsPass || '',
-        });
-      } catch (e) {
-        console.warn('[conf] could not save showdeck.conf:', e && e.message ? e.message : e);
-      }
-    }
+    if (saveConf) saveCurrentConf();
 
     return { ok: true, status: statusSnapshot() };
   }
@@ -308,6 +425,7 @@ async function main() {
     stateStore,
     sessionsDir,
     soundsDir,
+    mediaDir,
     onClient(ws) {
       console.log('[ui] events client connected');
       ws.send(JSON.stringify({ type: 'system', text: sourceLabel, ts: Date.now() }));
@@ -319,6 +437,23 @@ async function main() {
     },
     async onConnect(body) {
       return switchSource(body || {});
+    },
+    async onPlatforms(body) {
+      return configurePlatform(body || {});
+    },
+    onIngest(body) {
+      const ev = {
+        type: String(body.type || 'comment').slice(0, 32),
+        platform: String(body.platform || 'custom').toLowerCase().slice(0, 24),
+        user: String(body.user || 'viewer').slice(0, 80),
+        ...(typeof body.text === 'string' ? { text: body.text.slice(0, 400) } : {}),
+        ...(typeof body.gift === 'string' ? { gift: body.gift.slice(0, 80) } : {}),
+        ...(Number.isFinite(Number(body.diamonds)) ? { diamonds: Number(body.diamonds) } : {}),
+        ...(Number.isFinite(Number(body.count)) ? { count: Number(body.count) } : {}),
+        ts: Date.now(),
+      };
+      emitLiveEvent(ev);
+      return ev;
     },
     async onObs(body) {
       const b = body || {};
@@ -336,19 +471,7 @@ async function main() {
       args.obs = `${host}:${port}`;
       args.obsPass = password;
       const res = await obsManager.connect({ host, port, password });
-      if (b.saveConf) {
-        try {
-          writeConf(dataDir, {
-            handle: currentHandle,
-            key: currentKey,
-            mock: currentMode === 'mock',
-            mockRate: currentMockRate,
-            port: args.port,
-            obs: args.obs,
-            obsPass: args.obsPass,
-          });
-        } catch { /* ignore */ }
-      }
+      if (b.saveConf) saveCurrentConf();
       return { ok: res.ok, obs: res.status };
     },
     onAction(action) {
@@ -364,7 +487,38 @@ async function main() {
           );
         return;
       }
+      if (action.do === 'obs-source') {
+        const scene = typeof action.scene === 'string' ? action.scene : '';
+        const source = typeof action.source === 'string' ? action.source : '';
+        if (!scene || !source) return;
+        const enabled = action.enabled !== false;
+        const sec = Math.max(0, Math.min(120, Number(action.seconds) || 0));
+        obsManager
+          .setSourceVisible(scene, source, enabled, sec)
+          .then(() => console.log(`[obs] source "${source}" in "${scene}" -> ${enabled}${sec ? ` (${sec}s)` : ''}`))
+          .catch((err) =>
+            console.error(`[obs] setSourceVisible failed: ${err && err.message ? err.message : err}`)
+          );
+        return;
+      }
+      if (action.do === 'obs-filter') {
+        const source = typeof action.source === 'string' ? action.source : '';
+        const filter = typeof action.filter === 'string' ? action.filter : '';
+        if (!source || !filter) return;
+        const enabled = action.enabled !== false;
+        const sec = Math.max(0, Math.min(120, Number(action.seconds) || 0));
+        obsManager
+          .setSourceFilter(source, filter, enabled, sec)
+          .then(() => console.log(`[obs] filter "${filter}" on "${source}" -> ${enabled}${sec ? ` (${sec}s)` : ''}`))
+          .catch((err) =>
+            console.error(`[obs] setSourceFilter failed: ${err && err.message ? err.message : err}`)
+          );
+        return;
+      }
       if (action.do === 'alert') {
+        const rawMedia = typeof action.mediaUrl === 'string' ? action.mediaUrl : '';
+        const mediaUrl = rawMedia.startsWith('/media/') ? rawMedia.slice(0, 200) : '';
+        const mediaType = action.mediaType === 'video' ? 'video' : (mediaUrl ? 'image' : '');
         broadcast({
           type: 'alert',
           text: String(action.text || '').slice(0, 240),
@@ -373,8 +527,22 @@ async function main() {
           gift: String(action.gift || '').slice(0, 80),
           diamonds: Number(action.diamonds) || 0,
           confetti: Boolean(action.confetti),
+          ...(mediaUrl ? { mediaUrl, mediaType } : {}),
           ts: Date.now(),
         });
+        return;
+      }
+      if (action.do === 'wheel-spin') {
+        const spin = {
+          id: String(action.id || Date.now()),
+          index: Math.max(0, Math.floor(Number(action.index) || 0)),
+          label: String(action.label || '').slice(0, 60),
+          by: String(action.by || 'Host').slice(0, 80),
+          ts: Date.now(),
+        };
+        const next = stateStore.patch({ wheel: { lastSpin: spin } });
+        broadcast({ type: 'state', state: next, ts: Date.now() });
+        broadcast({ type: 'wheel-spin', spin, ts: Date.now() });
         return;
       }
       if (action.do === 'event' && action.event && typeof action.event === 'object') {
@@ -388,6 +556,7 @@ async function main() {
     onShutdown() {
       console.log('\n[bridge] shutdown requested from the UI — stopping');
       stopSource();
+      stopAllPlatforms();
       obsManager.disconnect();
       close();
       log.close();
@@ -423,12 +592,21 @@ async function main() {
     console.log('[source] idle — pick Mock Mode or enter a TikTok handle right in the app');
   }
 
+  // Start Twitch / Kick multi-platform chat listeners if configured
+  if (args.twitch) {
+    configurePlatform({ platform: 'twitch', channel: args.twitch }).catch(() => {});
+  }
+  if (args.kick) {
+    configurePlatform({ platform: 'kick', channel: args.kick }).catch(() => {});
+  }
+
   if (!args.noOpen && process.env.NO_BROWSER !== '1') {
     openBrowser(url);
   }
 
   const shutdown = () => {
     stopSource();
+    stopAllPlatforms();
     obsManager.disconnect();
     close();
     log.close();
