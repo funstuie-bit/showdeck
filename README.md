@@ -29,13 +29,24 @@ text it prints.
 - **ui/**: the app. Plain ES modules, no build step, no external fetches.
   - Overlay: visual overlay editor. Layers are fractions, so one layout
     exports to PNG at 1920x1080, 1280x720 and 1080x1920 without redesign.
-    Presets included (starting soon, BRB, just chatting, news desk).
+    20 presets in a gallery picker, grouped: screens, lower thirds,
+    alerts, counters, frames. Every card previews live before you commit.
   - Live Panel: diamonds, likes, follows, shares, comments, a goal bar,
-    top gifter, latest follower and the live feed.
+    top gifter, latest follower and the live feed. Sound rules pick a
+    playback mode (overlap, queue, interrupt) and the queue is bounded,
+    so a gift flood cannot stack audio forever. Star any comment to
+    feature it on the overlay.
   - Overlay-live (`http://127.0.0.1:7777/#/overlay-live`): a transparent
     1920x1080 widget page for OBS browser sources. Add it as a browser
     source at 1920x1080 and the goal bar, follower and gift ticker track
-    your stream live.
+    your stream live. URL params on the hash configure it:
+    `?widgets=goal,follower,featured` picks widgets, `?theme=light`
+    flips it onto a light stream, and `?game=likerace` or
+    `?game=giftdrop` arms a live mini-game instead.
+  - Games (`#/games`): configure the like race (goal, milestone sounds)
+    and gift drop (drop zone, top-gifter leaderboard), then copy the
+    widget URL straight into OBS. Test buttons fire synthetic events so
+    you can rehearse without going live.
   - Brand: name, tagline, accent color and handles live in
     localStorage and inject everywhere via `{brand.name}` style
     placeholders. Export/import as JSON.
