@@ -1,4 +1,5 @@
 // BACKSTAGE bridge — static UI + /events WebSocket (Phase 1, task 1.1).
+// Featured-comment relay (Phase C, task C3): POST/GET /featured, in memory.
 // Loopback only: this module hard-refuses to bind anything but 127.0.0.1.
 
 import { createServer } from 'node:http';
@@ -27,6 +28,67 @@ export function assertLoopback(host) {
   if (host !== LOOPBACK_HOST) {
     throw new Error(`refusing non-loopback bind: ${host}`);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Featured-comment relay (Phase C, task C3).
+//
+// The app page picks a chat comment to spotlight; the OBS widget route
+// shows it. OBS's embedded browser cannot share localStorage with the app
+// page, so the bridge relays the comment in memory instead: loopback only
+// by construction, no persistence, no sockets of its own.
+
+const FEATURED_USER_CAP = 80;
+const FEATURED_TEXT_CAP = 300;
+/** POST bodies are ~400 bytes legit; anything past 64 KiB is a runaway. */
+const FEATURED_BODY_CAP = 64 * 1024;
+
+/**
+ * One featured comment in memory. Pure — no sockets, no HTTP — so node
+ * tests drive it directly; start() makes one instance per server. set()
+ * clamps user to 80 chars and text to 300, stamps ts (ms epoch) and keeps
+ * only the latest object; get() returns a copy of it or null; reset()
+ * clears back to null.
+ *
+ * @returns {{ set: (user: unknown, text: unknown) => void,
+ *             get: () => ({user: string, text: string, ts: number} | null),
+ *             reset: () => void }}
+ */
+export function makeFeaturedStore() {
+  let featured = null;
+  return {
+    set(user, text) {
+      featured = {
+        user: String(user ?? '').slice(0, FEATURED_USER_CAP),
+        text: String(text ?? '').slice(0, FEATURED_TEXT_CAP),
+        ts: Date.now(),
+      };
+    },
+    get() {
+      return featured ? { ...featured } : null;
+    },
+    reset() {
+      featured = null;
+    },
+  };
+}
+
+/** Collect a request body as a utf8 string, rejecting over capBytes. */
+function readBody(req, capBytes) {
+  return new Promise((resolveBody, rejectBody) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > capBytes) {
+        rejectBody(new Error(`body exceeds ${capBytes} bytes`));
+        return; // rejected: keep draining, do not buffer more
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolveBody(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', rejectBody);
+  });
 }
 
 /**
@@ -97,8 +159,80 @@ export async function start({ uiDir, port, host = LOOPBACK_HOST, onClient, onAct
     res.end(req.method === 'HEAD' ? undefined : body);
   }
 
+  // Per-server featured store; makeFeaturedStore itself stays exported
+  // for pure node tests.
+  const featured = makeFeaturedStore();
+
+  /**
+   * /featured: POST {user, text} stores one comment (204, no body); GET
+   * returns it as JSON, or 204 when nothing is stored. Routed before the
+   * static fallback; other methods get the usual 405.
+   */
+  async function serveFeatured(req, res) {
+    if (req.method === 'GET') {
+      const item = featured.get();
+      if (!item) {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      const body = JSON.stringify(item);
+      res.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'content-length': Buffer.byteLength(body),
+      });
+      res.end(body);
+      return;
+    }
+    if (req.method === 'POST') {
+      let raw;
+      try {
+        raw = await readBody(req, FEATURED_BODY_CAP);
+      } catch {
+        res.writeHead(413, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('payload too large');
+        return;
+      }
+      let body;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('bad request');
+        return;
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('bad request');
+        return;
+      }
+      featured.set(body.user, body.text);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('method not allowed');
+  }
+
+  /**
+   * Route dispatch: /featured first, then the static file fallback. A URL
+   * too malformed to parse falls through to serveStatic, which answers
+   * with its own 400.
+   */
+  async function dispatch(req, res) {
+    let pathname = null;
+    try {
+      pathname = decodeURIComponent(new URL(req.url, `http://${host}:${port}`).pathname);
+    } catch {
+      // serveStatic re-parses and answers 400 itself.
+    }
+    if (pathname === '/featured') await serveFeatured(req, res);
+    else await serveStatic(req, res);
+  }
+
   const httpServer = createServer((req, res) => {
-    serveStatic(req, res).catch((err) => {
+    dispatch(req, res).catch((err) => {
       console.error(`[server] ${err && err.message ? err.message : err}`);
       if (!res.headersSent) {
         res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });

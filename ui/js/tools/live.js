@@ -102,6 +102,15 @@ function ensureStyles() {
   padding: 6px 10px; font-size: 12.5px; line-height: 1.75;
 }
 .live-feed-list > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-feed-list > div.ev-flex { display: flex; align-items: center; gap: 8px; }
+.live-feed-list > div.ev-flex > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.live-feature-btn {
+  flex: none; background: var(--panel-2); border: 1px solid var(--border);
+  color: var(--muted); border-radius: 5px; padding: 0 7px; cursor: pointer;
+  font-size: 12px; line-height: 1.7;
+}
+.live-feature-btn:hover { color: var(--text); }
+.live-feature-btn.live-feature-err { color: var(--warn); border-color: var(--warn); }
 .ev-gift    { color: #ffd166; }
 .ev-comment { color: #e8e8e8; }
 .ev-social  { color: #7dd87d; } /* follow + share + subscribe */
@@ -588,8 +597,11 @@ registerTool('live', {
       const via = ' — via ' + ((ev && ev.user) || '?');
       switch (a.do) {
         case 'sound': {
-          const ok = sounds.play(a.id, typeof a.gain === 'number' ? a.gain : 1);
-          logAction('sound ' + (a.id || '?') + (ok ? '' : ' (audio not played — see console)') + via);
+          const ok = sounds.play(a.id, typeof a.gain === 'number' ? a.gain : 1, { mode: a.playback });
+          logAction(
+            'sound ' + (a.id || '?') + (a.playback ? ' [' + a.playback + ']' : '') +
+            (ok ? '' : ' (audio not played — see console)') + via
+          );
           break;
         }
         case 'tts': {
@@ -711,6 +723,21 @@ registerTool('live', {
             draftThen[idx].id = sel.value;
           });
           row.appendChild(sel);
+          // playback mode: overlap (immediate, the default), queue or
+          // interrupt — see sounds.js. Absent/'' keeps rule JSON clean.
+          const pb = document.createElement('select');
+          for (const [val, txt] of [['', 'overlap (now)'], ['queue', 'queue'], ['interrupt', 'interrupt']]) {
+            const o = document.createElement('option');
+            o.value = val;
+            o.textContent = txt;
+            pb.appendChild(o);
+          }
+          pb.value = a.playback || '';
+          pb.addEventListener('change', () => {
+            if (pb.value) draftThen[idx].playback = pb.value;
+            else delete draftThen[idx].playback;
+          });
+          row.appendChild(pb);
         }
         if (a.do === 'tts' || a.do === 'alert') {
           const text = document.createElement('input');
@@ -850,10 +877,47 @@ registerTool('live', {
         : '—';
     }
 
+    // Feature a comment onto the OBS overlay: POSTs to the bridge's
+    // in-memory /featured relay. The widget polls GET /featured because
+    // OBS's embedded browser cannot see this page's localStorage.
+    async function featureComment(ev, btn) {
+      btn.disabled = true;
+      try {
+        const res = await fetch('/featured', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user: ev.user || '', text: ev.text || '' }),
+        });
+        if (res.status !== 204 && !res.ok) throw new Error('HTTP ' + res.status);
+        logAction('featured "' + (ev.text || '') + '" by ' + (ev.user || '?'));
+      } catch (err) {
+        console.warn('[live] feature failed:', err);
+        logAction('feature FAILED (bridge down or pre-update build)');
+        btn.classList.add('live-feature-err');
+        setTimeout(() => btn.classList.remove('live-feature-err'), 900);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
     function addFeedLine(ev) {
       const line = document.createElement('div');
       line.className = feedClass(ev.type);
       line.textContent = feedLine(ev);
+      if (ev.type === 'comment') {
+        line.classList.add('ev-flex');
+        const span = document.createElement('span');
+        span.textContent = line.textContent;
+        line.textContent = '';
+        line.appendChild(span);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'live-feature-btn';
+        btn.title = 'feature this comment on the overlay';
+        btn.textContent = '\u2605';
+        btn.addEventListener('click', () => featureComment(ev, btn));
+        line.appendChild(btn);
+      }
       feedList.insertBefore(line, feedList.firstChild);
       while (feedList.childElementCount > FEED_LIMIT) {
         feedList.removeChild(feedList.lastChild);

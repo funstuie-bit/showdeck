@@ -12,6 +12,7 @@
 import { registerTool } from '../main.js';
 import { get as getBrand } from '../store/brand.js';
 import { startBridge, onEvent } from '../live/ws.js';
+import { parseWidgetUrl } from '../core/widget-url.js';
 
 const GOAL_KEY = 'backstage.goal';
 const GOAL_DEFAULT = 5000;
@@ -74,6 +75,24 @@ body.obs-mode #panel {
   to   { opacity: 1; transform: none; }
 }
 .obs-gift-in { animation: obs-ticker-in 0.45s ease both; }
+
+.obs-featured {
+  left: 50%; bottom: 130px; transform: translateX(-50%);
+  max-width: 46%; text-align: center;
+}
+.obs-featured-user { font-size: 22px; font-weight: 800; opacity: 0.9; }
+.obs-featured-text { font-size: 32px; font-weight: 800; line-height: 1.25; }
+
+/* Light theme: wins over the brand color because !important beats the
+   normal inline style on each widget box. */
+.obs-light .obs-corner,
+.obs-light .obs-goal { color: #101418 !important; }
+.obs-light .obs-corner { text-shadow: 0 2px 14px rgba(255, 255, 255, 0.6); }
+.obs-light .obs-goal .obs-goal-text { color: #101418 !important; }
+.obs-light .obs-goal-track {
+  background: rgba(0, 0, 0, 0.10);
+  border-color: rgba(0, 0, 0, 0.25);
+}
 `;
   document.head.appendChild(style);
 }
@@ -85,6 +104,14 @@ function readGoal() {
 
 function currentRoute() {
   return location.hash.replace(/^#\/?/, '').split('?')[0].trim() || 'home';
+}
+
+// Widget params ride the hash (#/overlay-live?widgets=likes,goal&theme=light),
+// not location.search, because the whole app is hash-routed.
+function hashQuery() {
+  const h = location.hash;
+  const qi = h.indexOf('?');
+  return qi >= 0 ? h.slice(qi) : '';
 }
 
 // A human poking at the OBS URL in a normal tab may navigate away; the
@@ -111,9 +138,15 @@ registerTool('overlay-live', {
     const accent = brand.accent || '#e63946';
     const textColor = brand.textColor || '#ffffff';
 
+    // Widget selection from the hash query: no ?widgets= param means all
+    // four corners (today's behavior); a list means only those render.
+    const params = parseWidgetUrl(hashQuery());
+    const show = (name) => params.widgets === null || params.widgets.includes(name);
+
     // -- stage: fixed 1920x1080, centered, scaled to the browser source --
     const stage = document.createElement('div');
     stage.className = 'obs-stage';
+    if (params.theme === 'light') stage.classList.add('obs-light');
 
     const fit = () => {
       const s = Math.min(window.innerWidth / DESIGN_W, window.innerHeight / DESIGN_H);
@@ -191,10 +224,30 @@ registerTool('overlay-live', {
 
     renderGoal();
 
-    stage.appendChild(likesBox);
-    stage.appendChild(followBox);
-    stage.appendChild(giftBox);
-    stage.appendChild(goalBox);
+    // (e) featured comment, centered low — fed by the bridge's /featured
+    // relay (the Live Panel stars a comment, POSTs it, this polls it).
+    // Hidden until something is there; OBS's browser cannot share
+    // localStorage with the app page, hence the relay.
+    const featuredBox = document.createElement('div');
+    featuredBox.className = 'obs-corner obs-featured';
+    featuredBox.style.color = textColor;
+    featuredBox.style.display = 'none';
+    const featuredLabel = document.createElement('div');
+    featuredLabel.className = 'obs-w-label';
+    featuredLabel.textContent = 'FEATURED';
+    const featuredUser = document.createElement('div');
+    featuredUser.className = 'obs-featured-user';
+    const featuredTextEl = document.createElement('div');
+    featuredTextEl.className = 'obs-featured-text';
+    featuredBox.appendChild(featuredLabel);
+    featuredBox.appendChild(featuredUser);
+    featuredBox.appendChild(featuredTextEl);
+
+    if (show('likes')) stage.appendChild(likesBox);
+    if (show('follow')) stage.appendChild(followBox);
+    if (show('gift')) stage.appendChild(giftBox);
+    if (show('goal')) stage.appendChild(goalBox);
+    if (show('featured')) stage.appendChild(featuredBox);
     el.appendChild(stage);
 
     // The router has no unmount hook, so the handler checks its own stage
@@ -216,5 +269,23 @@ registerTool('overlay-live', {
       // comments, shares, subscribes and system events are not overlay
       // material — the Live Panel and future rules engine handle those.
     });
+
+    // Featured-comment relay poll: every 2s, detach with the panel.
+    // Bridge down → keep hidden, retry next tick (no console spam).
+    const featuredPoll = setInterval(async () => {
+      if (!stage.isConnected) { clearInterval(featuredPoll); return; }
+      try {
+        const res = await fetch('/featured');
+        if (res.status === 204) { featuredBox.style.display = 'none'; return; }
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || !data.text) { featuredBox.style.display = 'none'; return; }
+        featuredUser.textContent = data.user || '';
+        featuredTextEl.textContent = String(data.text).slice(0, 300);
+        featuredBox.style.display = '';
+      } catch {
+        featuredBox.style.display = 'none';
+      }
+    }, 2000);
   },
 });
