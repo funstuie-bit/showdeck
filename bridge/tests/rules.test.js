@@ -114,3 +114,16 @@ test('apply: obs action passes through with the scene intact', () => {
   const { actions } = apply(rule, { type: 'gift', gift: 'lion', user: 'sam' }, NOW);
   assert.deepEqual(actions, [{ do: 'obs', scene: 'Wheel Spin' }]);
 });
+
+test('apply: sound action keeps an unknown playback field intact', () => {
+  // Phase B: sound actions may carry playback:'queue'|'interrupt'. The
+  // engine spreads unknown fields through substituteAction, so the field
+  // must survive a fire untouched — this test locks that in.
+  const rule = giftRule(
+    { name: 'lion' },
+    [{ do: 'sound', id: 'chime', gain: 1, playback: 'queue' }]
+  );
+  const { actions } = apply(rule, { type: 'gift', gift: 'lion', user: 'sam' }, NOW);
+  assert.equal(actions[0].playback, 'queue');
+  assert.deepEqual(actions, [{ do: 'sound', id: 'chime', gain: 1, playback: 'queue' }]);
+});

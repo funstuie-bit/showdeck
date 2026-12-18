@@ -1,4 +1,4 @@
-// BACKSTAGE — WebAudio sound bank (Phase 3).
+// BACKSTAGE — WebAudio sound bank (Phase 3; queued playback in Phase B).
 //
 // makeSounds() immediately synthesizes three fallbacks with
 // OfflineAudioContext (no files, no network): chime, airhorn, pop — so
@@ -9,7 +9,17 @@
 // play() is an honest no-op — warn + false — when the id is not loaded or
 // the context is still suspended.
 //
+// play(id, gain, { mode }) — Phase B playback modes, default unchanged:
+// - no mode: schedule NOW, overlapping (exactly the pre-Phase-B behavior).
+// - 'queue': append to the bounded queue (30 waiting, 2-min clips); a
+//   lazily-created ~120ms interval drains popped clips into WebAudio.
+// - 'interrupt': flush the playing slot AND the queue, then sound NOW.
+// stop() is the panic button: queue cleared, drain interval stopped,
+// every currently sounding source stopped.
+//
 // Browser-only module (never imported by node tests).
+
+import { makeSoundQueue } from '../core/sound-queue.js';
 
 export const SOUND_IDS = ['chime', 'airhorn', 'pop'];
 
@@ -107,6 +117,34 @@ export function makeSounds() {
       .catch((err) => console.warn('[sounds] synth "' + id + '" failed:', err));
   }
 
+  // -- queued playback (Phase B) ----------------------------------------------
+
+  // Bounded FIFO: at most 30 waiting clips, 2-minute cap per clip. The
+  // queue itself is pure (ui/js/core/sound-queue.js); this shell owns the
+  // clock and does the actual WebAudio scheduling.
+  const queue = makeSoundQueue();
+
+  // Sources currently sounding. Immediate plays overlap, so this is a set
+  // (stop() kills them all), cleaned as each source ends.
+  const live = new Set();
+
+  // The drain: created lazily on the first queued play, cleared by stop()
+  // and once the queue is fully drained (idle costs no timer).
+  let drainTimer = null;
+
+  function ensureDrain() {
+    if (drainTimer) return;
+    drainTimer = setInterval(() => {
+      const item = queue.pop(Date.now());
+      if (item) {
+        schedule(item.id, item.gain); // same checks + warns as play()
+      } else if (queue.size() === 0) {
+        clearInterval(drainTimer); // nothing waiting, nothing sounding
+        drainTimer = null;
+      }
+    }, 120);
+  }
+
   // -- public API ------------------------------------------------------------
 
   /**
@@ -126,13 +164,15 @@ export function makeSounds() {
   }
 
   /**
-   * Play a cached sound. Honest no-op: warns and returns false when the id
-   * was never loaded or the context is still suspended.
+   * Schedule a cached buffer NOW. Shared by the immediate path, interrupt
+   * mode and the queue drain, so every path makes the exact same checks
+   * and emits the exact same warns. A popped clip whose turn comes while
+   * the context is suspended is consumed with that warn (no retry).
    * @param {string} id
-   * @param {number} [gain=1]
+   * @param {number} gain
    * @returns {boolean} true when a sound was actually scheduled
    */
-  function play(id, gain = 1) {
+  function schedule(id, gain) {
     const buffer = cache.get(id);
     if (!buffer) {
       console.warn('[sounds] play("' + id + '"): not loaded');
@@ -147,8 +187,68 @@ export function makeSounds() {
     const out = ctx.createGain();
     out.gain.value = gain;
     src.connect(out).connect(ctx.destination);
+    src.onended = () => live.delete(src);
     src.start();
+    live.add(src);
     return true;
+  }
+
+  /**
+   * Play a cached sound.
+   * - opts.mode undefined (or any unrecognized value): EXACTLY the old
+   *   behavior — schedule now, overlapping, honest false when not loaded
+   *   or suspended.
+   * - opts.mode 'queue': push into the bounded queue; the drain schedules
+   *   it once the slot frees. Honest warn + false when not loaded.
+   * - opts.mode 'interrupt': flush the slot + queue, then sound NOW.
+   * @param {string} id
+   * @param {number} [gain=1]
+   * @param {object} [opts={}] opts.mode: 'queue' | 'interrupt' | undefined
+   * @returns {boolean} true when scheduled (or queued) successfully
+   */
+  function play(id, gain = 1, opts = {}) {
+    const mode = opts && opts.mode;
+    if (mode !== 'queue' && mode !== 'interrupt') {
+      return schedule(id, gain); // default: unchanged immediate overlap
+    }
+    const buffer = cache.get(id);
+    if (!buffer) {
+      console.warn('[sounds] play("' + id + '"): not loaded');
+      return false;
+    }
+    const item = { id, gain, mode, durMs: Math.round(buffer.duration * 1000) };
+    if (mode === 'queue') {
+      queue.push(item); // FIFO behind whatever is already waiting
+      ensureDrain();
+      return true;
+    }
+    // interrupt: the push flushes the slot + waiters and parks the item
+    // as the sole waiter; popping it straight back out claims the slot
+    // for this clip (later queue pushes wait behind it, and the drain
+    // never double-schedules it) — then it sounds NOW.
+    queue.push(item);
+    queue.pop(Date.now());
+    return schedule(id, gain);
+  }
+
+  /**
+   * Panic stop: clear the queue (waiting list + playing slot), stop the
+   * drain interval, and stop every source currently sounding.
+   */
+  function stop() {
+    queue.stop();
+    if (drainTimer) {
+      clearInterval(drainTimer);
+      drainTimer = null;
+    }
+    for (const src of live) {
+      try {
+        src.stop();
+      } catch {
+        /* already ended */
+      }
+    }
+    live.clear();
   }
 
   /** Resume a suspended context (safe to call repeatedly). */
@@ -157,5 +257,5 @@ export function makeSounds() {
   }
   document.addEventListener('click', unlock, { once: true });
 
-  return { ids: SOUND_IDS.slice(), load, play, unlock };
+  return { ids: SOUND_IDS.slice(), load, play, stop, unlock };
 }
