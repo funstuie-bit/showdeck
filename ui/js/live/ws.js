@@ -127,6 +127,10 @@ function connect() {
       emit('loyalty-updated', event.loyalty);
       return;
     }
+    if (event.type === 'session-hydrate' && event.session) {
+      emit('session-hydrate', event.session);
+      return;
+    }
 
     if (event.type === 'system' && typeof event.text === 'string') {
       source = event.text;

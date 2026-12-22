@@ -74,7 +74,7 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
                                                   backing:NSBackingStoreBuffered
                                                     defer:NO];
     win.title = title;
-    win.backgroundColor = [NSColor colorWithRed:0.043 green:0.047 blue:0.063 alpha:1.0];
+    win.backgroundColor = [NSColor colorWithRed:0.078 green:0.094 blue:0.133 alpha:1.0];
     win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     win.titlebarAppearsTransparent = NO;
     win.releasedWhenClosed = NO;
@@ -341,7 +341,7 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
     [NSApp activateIgnoringOtherApps:YES];
 
     // Show instant sleek dark splash while local bridge boots (~200ms).
-    NSString *splash = @"<html><body style='margin:0;background:#0b0c10;color:#8f95a6;font-family:-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;flex-direction:column;gap:10px'><div style='font-size:24px;font-weight:800;letter-spacing:0.14em;color:#fff'>SHOWDECK<span style='color:#e63946'>.</span></div><div style='font-size:13px'>Starting local studio…</div></body></html>";
+    NSString *splash = @"<html><body style='margin:0;background:#141822;color:#a6b0c6;font-family:-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;flex-direction:column;gap:10px'><div style='font-size:24px;font-weight:800;letter-spacing:0.14em;color:#fff'>SHOWDECK<span style='color:#e63946'>.</span></div><div style='font-size:13px'>Starting local studio…</div></body></html>";
     [self.mainWebView loadHTMLString:splash baseURL:nil];
 
     if (![self isBridgeAlive:0.35]) {

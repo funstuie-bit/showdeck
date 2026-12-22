@@ -55,7 +55,7 @@ node --test bridge/tests/
 ```
 
 **Build installers / Homebrew / Apple notarisation:**
-* Local macOS `.dmg`: `sh scripts/package.sh 0.8.0`
+* Local macOS `.dmg`: `sh scripts/package.sh 0.9.0`
 * Automated cross-platform releases: push a `v*` tag (`.github/workflows/release.yml`)
 * Homebrew Cask & Apple Developer signing guide: [docs/INSTALL-AND-SIGNING.md](docs/INSTALL-AND-SIGNING.md)
 

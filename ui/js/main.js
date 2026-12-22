@@ -123,7 +123,29 @@ function updateOnAirBadge() {
   }
 }
 
+function applyTheme(mode) {
+  const clean = mode === 'light' ? 'light' : 'slate';
+  if (clean === 'light') document.documentElement.setAttribute('data-theme', 'light');
+  else document.documentElement.removeAttribute('data-theme');
+  const btn = document.getElementById('theme-toggle-btn');
+  if (btn) btn.textContent = clean === 'light' ? '☾ Slate' : '☀ Light';
+}
+
 function wireGlobalShellControls() {
+  try { applyTheme(localStorage.getItem('showdeck.theme') || 'slate'); } catch { /* ignore */ }
+  const themeBtn = document.getElementById('theme-toggle-btn');
+  if (themeBtn && !themeBtn.dataset.wired) {
+    themeBtn.dataset.wired = '1';
+    themeBtn.addEventListener('click', () => {
+      const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'slate' : 'light';
+      try { localStorage.setItem('showdeck.theme', next); } catch { /* ignore */ }
+      applyTheme(next);
+    });
+  }
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'showdeck.theme') applyTheme(e.newValue || 'slate');
+  });
+
   const stopBtn = document.getElementById('sidebar-stop-btn');
   if (stopBtn && !stopBtn.dataset.wired) {
     stopBtn.dataset.wired = '1';

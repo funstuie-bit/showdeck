@@ -490,6 +490,16 @@ export function initSession() {
       busEmit('session:updated', { kind: 'loyalty' });
     }
   });
+  busOn('session-hydrate', (sess) => {
+    if (!sess || typeof sess !== 'object') return;
+    if (sess.stats) state.stats = { ...state.stats, ...sess.stats };
+    if (sess.topGifter) state.topGifter = { ...sess.topGifter };
+    if ('latestFollower' in sess) state.latestFollower = sess.latestFollower;
+    if (Array.isArray(sess.recentEvents)) {
+      state.feed = sess.recentEvents.slice().reverse().slice(0, FEED_LIMIT);
+    }
+    busEmit('session:updated', { kind: 'stats' });
+  });
 
   if (location.protocol === 'http:' || location.protocol === 'https:') {
     refreshStatus();
@@ -896,6 +906,7 @@ export function resetCounters({ clearFeed = false } = {}) {
   state.topGifter = { user: null, total: 0 };
   state.giftTotals.clear();
   if (clearFeed) state.feed = [];
+  sendAction({ do: 'reset-session' });
   addActionLog(clearFeed ? 'switched stream — cleared previous stats & feed' : 'session counters reset');
   busEmit('session:updated', { kind: 'stats' });
 }

@@ -76,28 +76,28 @@ body.monitor-mode #panel {
 
 .cm-shell {
   display: flex; flex-direction: column; height: 100vh;
-  background: #090a0e; color: #f4f6fb;
+  background: var(--bg, #141822); color: var(--text, #f4f6fb);
   --cm-chat-size: 22px;
 }
 
 /* Top Telemetry Strip */
 .cm-topbar {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 14px 22px; background: #11131b; border-bottom: 1px solid #222636;
+  padding: 14px 22px; background: var(--panel, #1d2332); border-bottom: 1px solid var(--border, #323c54);
   flex-wrap: wrap;
 }
 .cm-brand-wrap { display: flex; align-items: center; gap: 12px; }
 .cm-channel {
   font-family: var(--font-display); font-size: 20px; font-weight: 800;
-  letter-spacing: 0.04em; color: #fff;
+  letter-spacing: 0.04em; color: var(--text-strong, #fff);
 }
 .cm-pill {
   font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.1em;
-  padding: 4px 11px; border-radius: 999px; border: 1px solid #2c3144;
-  color: var(--muted); background: #0c0e14;
+  padding: 4px 11px; border-radius: 999px; border: 1px solid var(--border, #323c54);
+  color: var(--muted); background: var(--bg, #141822);
 }
-.cm-pill.live { color: #fff; border-color: var(--accent-border); background: var(--accent-dim); }
-.cm-pill.demo { color: var(--warn); border-color: rgba(245,185,66,0.5); background: rgba(245,185,66,0.12); }
+.cm-pill.live { color: var(--text-strong, #fff); border-color: var(--accent-border); background: var(--accent-dim); }
+.cm-pill.demo { color: var(--warn); border-color: rgba(245,185,66,0.55); background: rgba(245,185,66,0.14); }
 
 .cm-stats { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
 .cm-stat { display: flex; flex-direction: column; }
@@ -106,27 +106,27 @@ body.monitor-mode #panel {
   text-transform: uppercase; color: var(--muted);
 }
 .cm-stat .v {
-  font-family: var(--font-mono); font-size: 24px; font-weight: 800; color: #fff;
+  font-family: var(--font-mono); font-size: 24px; font-weight: 800; color: var(--text-strong, #fff);
   line-height: 1.1; font-variant-numeric: tabular-nums;
 }
 .cm-goal-wrap { min-width: 190px; }
 .cm-goal-bar {
-  height: 8px; border-radius: 999px; background: #1a1d28;
-  border: 1px solid #2b3042; overflow: hidden; margin-top: 5px;
+  height: 8px; border-radius: 999px; background: var(--bg, #141822);
+  border: 1px solid var(--border, #323c54); overflow: hidden; margin-top: 5px;
 }
 .cm-goal-fill {
   height: 100%; width: 0%; background: var(--accent); border-radius: 999px;
   transition: width 0.35s ease;
 }
 
-.cm-controls { display: flex; align-items: center; gap: 6px; opacity: 0.55; transition: opacity 0.15s ease; }
+.cm-controls { display: flex; align-items: center; gap: 6px; opacity: 0.78; transition: opacity 0.15s ease; }
 .cm-topbar:hover .cm-controls { opacity: 1; }
 .cm-ctrl-btn {
-  background: #181b25; border: 1px solid #2b3042; color: #d6dae6;
+  background: var(--panel-2, #262e42); border: 1px solid var(--border, #323c54); color: var(--text, #e4e8f4);
   border-radius: 6px; padding: 5px 10px; font-family: var(--font-mono);
   font-size: 12px; font-weight: 700; cursor: pointer;
 }
-.cm-ctrl-btn:hover { border-color: var(--accent); color: #fff; }
+.cm-ctrl-btn:hover { border-color: var(--accent); color: var(--text-strong, #fff); }
 
 /* Private Producer Cue Teleprompter Banner (never shown on OBS!) */
 .cm-cue {
@@ -168,19 +168,19 @@ body.monitor-mode #panel {
 
 .cm-chat-col {
   display: flex; flex-direction: column; min-height: 0;
-  padding: 18px 22px; border-right: 1px solid #1f2332;
+  padding: 18px 22px; border-right: 1px solid var(--border, #323c54);
 }
 
 .cm-pinned {
   display: none; margin-bottom: 14px; padding: 14px 18px; border-radius: 14px;
-  background: rgba(230, 57, 70, 0.14); border: 2px solid var(--accent);
+  background: var(--accent-dim); border: 2px solid var(--accent);
 }
 .cm-pinned-kicker {
   font-family: var(--font-mono); font-size: 11px; font-weight: 800;
   letter-spacing: 0.14em; color: var(--accent); margin-bottom: 4px;
 }
-.cm-pinned-user { font-family: var(--font-display); font-size: 19px; font-weight: 800; color: #fff; }
-.cm-pinned-text { font-size: calc(var(--cm-chat-size) + 4px); font-weight: 700; color: #fff; line-height: 1.28; margin-top: 3px; }
+.cm-pinned-user { font-family: var(--font-display); font-size: 19px; font-weight: 800; color: var(--text-strong, #fff); }
+.cm-pinned-text { font-size: calc(var(--cm-chat-size) + 4px); font-weight: 700; color: var(--text-strong, #fff); line-height: 1.28; margin-top: 3px; }
 
 .cm-chat-feed {
   flex: 1; min-height: 0; overflow-y: auto;
@@ -188,11 +188,11 @@ body.monitor-mode #panel {
   padding-right: 6px;
 }
 .cm-chat-empty {
-  margin: auto; text-align: center; color: #676e82; font-size: 18px;
+  margin: auto; text-align: center; color: var(--muted); font-size: 18px;
 }
 .cm-chat-row {
-  padding: 11px 16px; border-radius: 12px;
-  background: #12151f; border: 1px solid #1e2230;
+  padding: 12px 16px; border-radius: 12px;
+  background: var(--panel, #1d2332); border: 1px solid var(--border, #323c54);
   font-size: var(--cm-chat-size); line-height: 1.38;
   word-break: break-word;
 }
@@ -207,7 +207,7 @@ body.monitor-mode #panel {
 /* Right Activity Rail (Gifts, Follows, Poll, Timer) */
 .cm-rail {
   display: flex; flex-direction: column; gap: 14px; min-height: 0;
-  padding: 18px 20px; background: #0d0f16; overflow-y: auto;
+  padding: 18px 20px; background: var(--sidebar-bg, #171c28); overflow-y: auto;
 }
 .cm-rail-sec {
   font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
@@ -215,11 +215,11 @@ body.monitor-mode #panel {
   margin-bottom: 8px;
 }
 .cm-widget-card {
-  display: none; background: #131622; border: 1px solid #262b3d;
+  display: none; background: var(--panel, #1d2332); border: 1px solid var(--border, #323c54);
   border-radius: 12px; padding: 14px 16px;
 }
 .cm-timer-val {
-  font-family: var(--font-mono); font-size: 38px; font-weight: 800; color: #fff;
+  font-family: var(--font-mono); font-size: 38px; font-weight: 800; color: var(--text-strong, #fff);
   text-align: center; font-variant-numeric: tabular-nums;
 }
 .cm-activity-list {
@@ -227,12 +227,15 @@ body.monitor-mode #panel {
 }
 .cm-act-row {
   padding: 10px 13px; border-radius: 10px; font-size: 16px; font-weight: 600;
-  background: #131622; border: 1px solid #23283a;
+  background: var(--panel, #1d2332); border: 1px solid var(--border, #323c54);
 }
-.cm-act-row.gift { border-color: rgba(245, 185, 66, 0.55); background: rgba(245, 185, 66, 0.1); color: #ffe299; }
-.cm-act-row.follow { border-color: rgba(61, 214, 140, 0.45); background: rgba(61, 214, 140, 0.08); color: #a7f3d0; }
+.cm-act-row.gift { border-color: rgba(245, 185, 66, 0.55); background: rgba(245, 185, 66, 0.12); color: #ffe299; }
+.cm-act-row.follow { border-color: rgba(52, 211, 153, 0.45); background: rgba(52, 211, 153, 0.1); color: #a7f3d0; }
+html[data-theme="light"] .cm-act-row.gift { color: #92400e; background: rgba(245, 185, 66, 0.18); }
+html[data-theme="light"] .cm-act-row.follow { color: #065f46; background: rgba(52, 211, 153, 0.16); }
+html[data-theme="light"] .cm-cue-text { color: #151926; }
 .cm-poll-row { font-size: 15px; margin-bottom: 7px; }
-.cm-poll-bar { height: 8px; background: #1e2230; border-radius: 999px; overflow: hidden; margin-top: 3px; }
+.cm-poll-bar { height: 8px; background: var(--bg, #141822); border-radius: 999px; overflow: hidden; margin-top: 3px; }
 .cm-poll-fill { height: 100%; background: var(--accent); border-radius: 999px; }
 `;
   document.head.appendChild(style);
@@ -332,6 +335,21 @@ registerTool('monitor', {
       shell.style.setProperty('--cm-chat-size', fontSize + 'px');
       try { localStorage.setItem(FONT_SIZE_KEY, String(fontSize)); } catch { /* ignore */ }
     });
+    const themeBtn = document.createElement('button');
+    themeBtn.type = 'button';
+    themeBtn.className = 'cm-ctrl-btn';
+    const syncMonTheme = () => {
+      const isL = document.documentElement.getAttribute('data-theme') === 'light';
+      themeBtn.textContent = isL ? '☾ Slate' : '☀ Light';
+    };
+    syncMonTheme();
+    themeBtn.addEventListener('click', () => {
+      const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'slate' : 'light';
+      if (next === 'light') document.documentElement.setAttribute('data-theme', 'light');
+      else document.documentElement.removeAttribute('data-theme');
+      try { localStorage.setItem('showdeck.theme', next); } catch { /* ignore */ }
+      syncMonTheme();
+    });
     const fsBtn = document.createElement('button');
     fsBtn.type = 'button';
     fsBtn.className = 'cm-ctrl-btn';
@@ -340,7 +358,7 @@ registerTool('monitor', {
       if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
       else document.exitFullscreen?.().catch(() => {});
     });
-    ctrls.append(smBtn, lgBtn, fsBtn);
+    ctrls.append(themeBtn, smBtn, lgBtn, fsBtn);
 
     topbar.append(brandWrap, statsWrap, ctrls);
 
@@ -556,8 +574,53 @@ registerTool('monitor', {
       renderStats();
     }
 
+    const seenEvents = new Set();
+    function evSig(ev) {
+      return `${ev.type}|${ev.ts || 0}|${ev.user || ''}|${ev.text || ev.gift || ''}`;
+    }
+
+    function applyHydration(sess) {
+      if (!sess || typeof sess !== 'object') return;
+      stats.diamonds = Number(sess.stats && sess.stats.diamonds) || 0;
+      stats.likes = Number(sess.stats && sess.stats.likes) || 0;
+      stats.follows = Number(sess.stats && sess.stats.follows) || 0;
+      topGifter = (sess.topGifter && sess.topGifter.user)
+        ? { user: sess.topGifter.user, total: Number(sess.topGifter.total) || 0 }
+        : { user: '', total: 0 };
+      giftTotals.clear();
+      seenEvents.clear();
+
+      chatFeed.replaceChildren();
+      actList.replaceChildren();
+      const recent = Array.isArray(sess.recentEvents) ? sess.recentEvents : [];
+      for (const ev of recent) {
+        seenEvents.add(evSig(ev));
+        if (ev.type === 'comment') {
+          appendChat(ev);
+        } else if (ev.type === 'gift') {
+          const d = Number(ev.diamonds) || 0;
+          const u = ev.user || 'viewer';
+          giftTotals.set(u, (giftTotals.get(u) || 0) + d);
+          prependActivity('gift', `${u} sent ${ev.gift || 'Gift'} (${d.toLocaleString()} 💎)`, ev.platform);
+        } else if (ev.type === 'follow') {
+          prependActivity('follow', `${ev.user || 'Someone'} followed!`, ev.platform);
+        } else if (ev.type === 'subscribe') {
+          prependActivity('gift', `${ev.user || 'Someone'} subscribed!`, ev.platform);
+        }
+      }
+      if (chatFeed.children.length === 0) chatFeed.appendChild(chatEmpty);
+      if (actList.children.length === 0) actList.appendChild(actEmpty);
+      renderStats();
+    }
+
     const offEv = onEvent((ev) => {
       if (!shell.isConnected) { offEv(); return; }
+      const sig = evSig(ev);
+      if (ev.type !== 'like' && seenEvents.has(sig)) return;
+      if (ev.type !== 'like') {
+        seenEvents.add(sig);
+        if (seenEvents.size > 200) seenEvents.delete(seenEvents.values().next().value);
+      }
       if (ev.type === 'comment') {
         appendChat(ev);
       } else if (ev.type === 'gift') {
@@ -581,6 +644,10 @@ registerTool('monitor', {
       }
     });
 
+    const offHydrate = busOn('session-hydrate', (sess) => {
+      if (!shell.isConnected) { offHydrate(); return; }
+      applyHydration(sess);
+    });
     const offState = busOn('bridge-state', (st) => {
       if (!shell.isConnected) { offState(); return; }
       applyRemoteState(st);
@@ -601,6 +668,7 @@ registerTool('monitor', {
           if (!d || !shell.isConnected) return;
           applyMeta(d);
           if (d.state) applyRemoteState(d.state);
+          if (d.liveSession) applyHydration(d.liveSession);
         })
         .catch(() => {});
     }

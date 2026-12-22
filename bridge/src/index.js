@@ -26,7 +26,7 @@ import { pickWheelSlice } from '../../ui/js/core/engage-core.js';
 
 const DEFAULT_PORT = 7777;
 const DEFAULT_MOCK_RATE = 0.5; // events per second
-export const APP_VERSION = '0.8.0';
+export const APP_VERSION = '0.9.0';
 
 /** Standard writable per-user data directory when running as a packaged app. */
 export function defaultPackagedDataDir(platform = process.platform, env = process.env, home = homedir()) {
@@ -219,6 +219,66 @@ async function main() {
 
   let broadcastRef = () => 0;
 
+  // In-memory live session ring buffer so newly opened windows (Creator Monitor,
+  // refreshed tabs) immediately hydrate with recent chat, gifts, follows & stats!
+  const RECENT_EVENTS_CAP = 80;
+  let liveStats = { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0 };
+  let liveGiftTotals = new Map();
+  let liveTopGifter = { user: null, total: 0 };
+  let liveLatestFollower = null;
+  let liveRecentEvents = []; // chronological (oldest -> newest)
+
+  function resetLiveSession() {
+    liveStats = { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0 };
+    liveGiftTotals = new Map();
+    liveTopGifter = { user: null, total: 0 };
+    liveLatestFollower = null;
+    liveRecentEvents = [];
+  }
+
+  function recordLiveEvent(ev) {
+    if (!ev || typeof ev !== 'object' || ev.type === 'system') return;
+    switch (ev.type) {
+      case 'gift': {
+        const d = Number(ev.diamonds) || 0;
+        liveStats.diamonds += d;
+        const u = ev.user || 'unknown';
+        const tot = (liveGiftTotals.get(u) || 0) + d;
+        liveGiftTotals.set(u, tot);
+        if (tot > liveTopGifter.total) liveTopGifter = { user: u, total: tot };
+        break;
+      }
+      case 'like':
+        liveStats.likes += Number(ev.count) || 0;
+        return; // likes count in stats but don't crowd the recent chat/gifts buffer
+      case 'follow':
+        liveStats.follows += 1;
+        liveLatestFollower = ev.user || 'unknown';
+        break;
+      case 'share':
+        liveStats.shares += 1;
+        break;
+      case 'comment':
+        liveStats.comments += 1;
+        break;
+      default:
+        break;
+    }
+    liveRecentEvents.push(ev);
+    if (liveRecentEvents.length > RECENT_EVENTS_CAP) {
+      liveRecentEvents.shift();
+    }
+  }
+
+  function liveSessionSnapshot() {
+    return {
+      stats: { ...liveStats },
+      topGifter: { ...liveTopGifter },
+      latestFollower: liveLatestFollower,
+      recentEvents: liveRecentEvents.slice(),
+    };
+  }
+
   const obsManager = makeObsManager({
     onStatus(obsStatus) {
       broadcastRef({ type: 'obs-status', obs: obsStatus, ts: Date.now() });
@@ -266,6 +326,7 @@ async function main() {
         kick: { ...platformsState.kick },
         youtube: { ...platformsState.youtube },
       },
+      liveSession: liveSessionSnapshot(),
     };
   }
 
@@ -322,6 +383,7 @@ async function main() {
   }
 
   function emitLiveEvent(ev) {
+    recordLiveEvent(ev);
     broadcastRef(ev);
     log.append(ev);
     if (ev && ev.type !== 'system') {
@@ -455,6 +517,8 @@ async function main() {
   }
 
   async function switchSource({ mode, handle, key, mockRate, saveConf } = {}) {
+    const prevMode = currentMode;
+    const prevHandle = currentHandle;
     stopSource();
     lastSourceError = null;
 
@@ -464,12 +528,21 @@ async function main() {
       currentMockRate = Number(mockRate);
     }
 
+    const switchingStream =
+      prevMode !== mode ||
+      (mode === 'tiktok' && prevHandle && currentHandle && prevHandle !== currentHandle);
+    if (switchingStream) {
+      resetLiveSession();
+      broadcastRef({ type: 'session-hydrate', session: liveSessionSnapshot(), ts: Date.now() });
+    }
+
     if (mode === 'mock') {
       currentMode = 'mock';
       sourceLabel = 'mock';
       log.close();
       log = makeLog(dataDir, 'mock');
       const mockSink = (ev) => {
+        recordLiveEvent(ev);
         broadcastRef(ev);
         if (ev && ev.type !== 'system') {
           const lres = loyaltyStore.onEvent(ev);
@@ -539,6 +612,7 @@ async function main() {
       ws.send(JSON.stringify({ type: 'system', text: sourceLabel, ts: Date.now() }));
       ws.send(JSON.stringify({ type: 'obs-status', obs: obsManager.status(), ts: Date.now() }));
       ws.send(JSON.stringify({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() }));
+      ws.send(JSON.stringify({ type: 'session-hydrate', session: liveSessionSnapshot(), ts: Date.now() }));
     },
     onStatus() {
       return statusSnapshot();
@@ -656,6 +730,11 @@ async function main() {
       if (action.do === 'event' && action.event && typeof action.event === 'object') {
         const ev = { ...action.event, ts: Date.now() };
         emitLiveEvent(ev);
+        return;
+      }
+      if (action.do === 'reset-session') {
+        resetLiveSession();
+        broadcast({ type: 'session-hydrate', session: liveSessionSnapshot(), ts: Date.now() });
         return;
       }
       console.log(`[action] ${JSON.stringify(action)}`);

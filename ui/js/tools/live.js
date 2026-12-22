@@ -341,10 +341,22 @@ function ensureStyles() {
   background: var(--accent-dim); border-color: var(--accent); color: #fff;
   box-shadow: inset 0 1px 0 rgba(255,255,255,0.08);
 }
-.live-desk-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.live-desk-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 14px; align-items: start; }
 @media (max-width: 960px) { .live-desk-grid { grid-template-columns: 1fr; } }
-.live-desk-right { display: flex; flex-direction: column; gap: 16px; }
-.live-desk-grid .live-feed-list { height: 420px; }
+.live-desk-right { display: flex; flex-direction: column; gap: 14px; }
+.live-desk-grid .live-feed-list { height: 440px; }
+.live-compact-stats {
+  display: grid; grid-template-columns: minmax(180px, 1.4fr) repeat(4, minmax(90px, 1fr));
+  gap: 10px; margin: 0 0 14px;
+}
+@media (max-width: 820px) { .live-compact-stats { grid-template-columns: repeat(2, 1fr); } }
+.live-mini-goal {
+  height: 6px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border);
+  overflow: hidden; margin-top: 6px;
+}
+.live-mini-goal-fill { height: 100%; width: 0%; background: var(--accent); border-radius: 999px; transition: width 0.35s ease; }
+.live-conn-compact { padding: 11px 14px; margin-bottom: 14px; }
+.live-conn-compact .live-state-banner { margin-bottom: 0; }
 .live-cue-active {
   margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-size: 12.5px;
   background: rgba(245, 185, 66, 0.12); border: 1px solid rgba(245, 185, 66, 0.5);
@@ -522,31 +534,43 @@ registerTool('live', {
     }
     root.append(wTabs, workspaces.desk, workspaces.engage, workspaces.rules, workspaces.connections);
 
-    // -- Stream & OBS Connection Bar ---------------------------------------
+    // -- Stream Connection Bar (collapses cleanly to 1 sleek bar when active!) --
     const connCard = document.createElement('div');
-    connCard.className = 'live-card';
+    connCard.className = 'live-card live-conn-compact';
     const connTitle = document.createElement('div');
     connTitle.className = 'live-section-title';
-    connTitle.textContent = 'STEP 1 — CONNECT YOUR STREAM OR TRY DEMO MODE';
+    connTitle.textContent = 'CONNECT A LIVE STREAM OR TRY DEMO MODE';
     connCard.appendChild(connTitle);
 
-    // Clear active connection banner (impossible to miss how to Disconnect or Stop Demo!)
+    let showSwitchForm = false;
     const activeBanner = document.createElement('div');
     activeBanner.className = 'live-state-banner';
     activeBanner.style.display = 'none';
     const activeBannerText = document.createElement('div');
+    const activeBannerBtns = document.createElement('div');
+    activeBannerBtns.className = 'live-row';
+    const activeSwitchBtn = document.createElement('button');
+    activeSwitchBtn.type = 'button';
+    activeSwitchBtn.className = 'live-btn';
+    activeSwitchBtn.textContent = 'Switch Stream';
+    activeSwitchBtn.addEventListener('click', () => {
+      showSwitchForm = !showSwitchForm;
+      renderAll();
+    });
     const activeBannerStop = document.createElement('button');
     activeBannerStop.type = 'button';
     activeBannerStop.className = 'live-btn danger';
     activeBannerStop.textContent = '■ Disconnect';
     activeBannerStop.addEventListener('click', async () => {
       connErr.style.display = 'none';
+      showSwitchForm = false;
       activeBannerStop.disabled = true;
       await switchBridgeSource({ mode: 'idle', saveConf: true });
       activeBannerStop.disabled = false;
       emitStatus('disconnected — standby', 'warn');
     });
-    activeBanner.append(activeBannerText, activeBannerStop);
+    activeBannerBtns.append(activeSwitchBtn, activeBannerStop);
+    activeBanner.append(activeBannerText, activeBannerBtns);
     connCard.appendChild(activeBanner);
 
     const srcRow = document.createElement('div');
@@ -751,6 +775,7 @@ registerTool('live', {
         connErr.style.display = '';
       } else {
         connErr.style.display = 'none';
+        showSwitchForm = false;
         emitStatus('connected to @' + handleIn.value.replace(/^@/, ''), 'ok');
       }
     });
@@ -782,20 +807,34 @@ registerTool('live', {
     obsRefreshBtn.addEventListener('click', () => controlObs({ action: 'refresh' }));
     obsDiscBtn.addEventListener('click', () => controlObs({ action: 'disconnect' }));
 
-    // -- Stat Counters -----------------------------------------------------
+    // -- Compact Single-Row Telemetry Strip (Diamonds+Goal, Likes, Follows, Comments, Top) --
     const statsGrid = document.createElement('div');
-    statsGrid.className = 'live-stats';
+    statsGrid.className = 'live-compact-stats';
     const diamonds = statCard('diamonds', 'diamonds');
+    const miniGoalBar = document.createElement('div');
+    miniGoalBar.className = 'live-mini-goal';
+    const miniGoalFill = document.createElement('div');
+    miniGoalFill.className = 'live-mini-goal-fill';
+    miniGoalBar.appendChild(miniGoalFill);
+    diamonds.card.appendChild(miniGoalBar);
     const likes = statCard('likes', 'likes');
     const follows = statCard('follows', 'follows');
     const shares = statCard('shares', 'shares');
+    shares.card.style.display = 'none'; // kept for state binding
     const comments = statCard('comments', 'comments');
-    for (const c of [diamonds, likes, follows, shares, comments]) statsGrid.appendChild(c.card);
+    const topCard = statCard('top', 'top gifter');
+    topCard.v.style.fontSize = '15px';
+    topCard.v.textContent = '—';
+    for (const c of [diamonds, likes, follows, comments, topCard, shares]) statsGrid.appendChild(c.card);
     workspaces.desk.appendChild(statsGrid);
 
-    // -- Goal Bar + Highlights + Featured Banner ---------------------------
+    // -- Editable Stream Goals Card (lives cleanly in Engage & Moderation tab) --
     const goalCard = document.createElement('div');
     goalCard.className = 'live-card';
+    const goalSecTitle = document.createElement('div');
+    goalSecTitle.className = 'live-section-title';
+    goalSecTitle.textContent = 'STREAM GOALS (SYNCED LIVE TO OBS & CREATOR MONITOR)';
+    goalCard.appendChild(goalSecTitle);
     const goalHead = document.createElement('div');
     goalHead.className = 'live-goal-head';
     const goalText = document.createElement('span');
@@ -853,8 +892,9 @@ registerTool('live', {
     clearFeatBtn.addEventListener('click', () => clearFeatured().catch(() => {}));
     featuredBar.append(featuredTxt, clearFeatBtn);
 
-    goalCard.append(goalHead, track, highlights, featuredBar);
-    workspaces.desk.appendChild(goalCard);
+    goalCard.append(goalHead, track, highlights);
+    workspaces.engage.appendChild(goalCard);
+    workspaces.desk.appendChild(featuredBar);
 
     goalInput.addEventListener('change', () => {
       const target = setGoalTarget(goalInput.value);
@@ -2156,16 +2196,18 @@ registerTool('live', {
       badge.textContent = 'source: ' + (s.meta.mode === 'mock' ? 'demo mode' : (s.meta.source || 'standby'));
       badge.className = 'live-badge' + (s.meta.mode === 'tiktok' ? ' ok' : '');
 
-      // Keep the Active Connection Banner and primary buttons super clear!
+      // Keep the Active Connection Banner super clean: collapse input form when connected!
       if (s.meta.mode === 'mock') {
         activeBanner.style.display = 'flex';
         activeBanner.className = 'live-state-banner demo';
         activeBannerText.innerHTML =
           '<strong>● Demo Mode Active (Simulated Fake Events)</strong>' +
-          '<span>Great for testing rules, alerts &amp; OBS offline. Stop anytime or connect a real TikTok handle below.</span>';
+          '<span>Great for testing rules, alerts &amp; Creator Monitor offline.</span>';
         activeBannerStop.textContent = '■ Stop Demo Mode';
-        idleBtn.style.display = '';
-        idleBtn.textContent = '■ Stop Demo';
+        connTitle.style.display = 'none';
+        srcRow.style.display = showSwitchForm ? 'flex' : 'none';
+        srcRow.style.marginTop = showSwitchForm ? '10px' : '0';
+        idleBtn.style.display = 'none';
         mockBtn.style.display = 'none';
         goLiveBtn.textContent = 'Switch to TikTok LIVE';
       } else if (s.meta.mode === 'tiktok' && s.meta.handle) {
@@ -2173,14 +2215,19 @@ registerTool('live', {
         activeBanner.className = 'live-state-banner';
         activeBannerText.innerHTML =
           `<strong>● Connected to @${s.meta.handle} (TikTok LIVE)</strong>` +
-          '<span>Receiving live stream chat, likes &amp; gifts. Click Disconnect to leave this stream.</span>';
+          '<span>Receiving live chat, likes &amp; gifts.</span>';
         activeBannerStop.textContent = '■ Disconnect @' + s.meta.handle;
-        idleBtn.style.display = '';
-        idleBtn.textContent = '■ Disconnect';
+        connTitle.style.display = 'none';
+        srcRow.style.display = showSwitchForm ? 'flex' : 'none';
+        srcRow.style.marginTop = showSwitchForm ? '10px' : '0';
+        idleBtn.style.display = 'none';
         mockBtn.style.display = '';
         goLiveBtn.textContent = 'Switch Handle';
       } else {
         activeBanner.style.display = 'none';
+        connTitle.style.display = '';
+        srcRow.style.display = 'flex';
+        srcRow.style.marginTop = '0';
         idleBtn.style.display = 'none';
         mockBtn.style.display = '';
         goLiveBtn.textContent = 'Connect TikTok LIVE';
@@ -2199,6 +2246,10 @@ registerTool('live', {
 
       const pct = Math.min(100, (s.stats.diamonds / Math.max(1, s.goalTarget)) * 100);
       fill.style.width = pct + '%';
+      miniGoalFill.style.width = pct + '%';
+      miniGoalFill.style.background = accent;
+      diamonds.card.querySelector('.k').textContent = `DIAMONDS (${Math.floor(pct)}% OF ${s.goalTarget.toLocaleString()})`;
+      topCard.v.textContent = s.topGifter.user ? s.topGifter.user : '—';
       goalText.textContent = 'GOAL ' + s.stats.diamonds.toLocaleString() + ' / ' + s.goalTarget.toLocaleString() + ' diamonds (' + Math.floor(pct) + '%)';
       if (document.activeElement !== goalInput) goalInput.value = String(s.goalTarget);
       if (s.goals) {
