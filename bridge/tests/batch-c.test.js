@@ -243,6 +243,17 @@ test('server integration: /api/analytics, /api/loyalty CRUD, and chrome-extensio
     assert.equal(extRes.status, 200);
     const extJson = await extRes.json();
     assert.equal(extJson.event.platform, 'instagram');
+
+    // Private Producer Cue sync via /state
+    const cueRes = await fetch(`${base}/state`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ producerCue: { text: 'Wrap up in 5 mins', level: 'urgent' } }),
+    });
+    assert.equal(cueRes.status, 200);
+    const cueState = await cueRes.json();
+    assert.equal(cueState.producerCue.text, 'Wrap up in 5 mins');
+    assert.equal(cueState.producerCue.level, 'urgent');
   } finally {
     srv.close();
     rmSync(dir, { recursive: true, force: true });

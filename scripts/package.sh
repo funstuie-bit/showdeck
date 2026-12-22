@@ -17,7 +17,7 @@
 set -e
 cd "$(dirname "$0")/.."
 
-VERSION="${1:-0.7.0}"
+VERSION="${1:-0.8.0}"
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 RAW_ARCH="${2:-$(uname -m)}"
 case "$RAW_ARCH" in
@@ -69,8 +69,8 @@ if [ "$OS" = "darwin" ]; then
     CLANG_ARCH="x86_64"
   fi
   if command -v clang >/dev/null 2>&1 && [ -f packaging/macos/ShowdeckLauncher.m ]; then
-    echo "[package] compiling native macOS Cocoa launcher ($CLANG_ARCH)..."
-    clang -O2 -fobjc-arc -arch "$CLANG_ARCH" -mmacosx-version-min=12.0 -framework Cocoa \
+    echo "[package] compiling native macOS Cocoa + WKWebView app ($CLANG_ARCH)..."
+    clang -O2 -fobjc-arc -arch "$CLANG_ARCH" -mmacosx-version-min=12.0 -framework Cocoa -framework WebKit \
       packaging/macos/ShowdeckLauncher.m \
       -o "$APP/Contents/MacOS/SHOWDECK"
     chmod +x "$APP/Contents/MacOS/SHOWDECK"
@@ -107,6 +107,10 @@ LAUNCH
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key><true/>
+  </dict>
 </dict>
 </plist>
 PLIST

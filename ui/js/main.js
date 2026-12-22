@@ -51,7 +51,7 @@ async function render() {
 
   // Boot the persistent live session on any non-OBS route so the status pill
   // stays live and gift rules never stop firing when switching tabs.
-  if (id !== 'overlay-live') {
+  if (id !== 'overlay-live' && id !== 'monitor') {
     initSession();
   }
 
@@ -287,7 +287,8 @@ const TOOL_CARDS = [
   ['MAKE', 'Overlay', '#/overlay', '20 live-preview presets, snap guides, resize handles & 16:9 / 9:16 PNGs.'],
   ['MAKE', 'Scene', '#/scene', 'Full-frame scenes (Breaking News, Versus, Starting Soon) with templates.'],
   ['MAKE', 'Thumbnail', '#/thumb', 'Chroma-key subject cutouts + bold outlined titles exported at 1280×720.'],
-  ['LIVE', 'Live Panel', '#/live', 'Connect TikTok, YouTube, Twitch, Kick & OBS — chat, polls, soundboard & rules.'],
+  ['LIVE', 'Live Panel', '#/live', 'Producer desk: manage chat, send private creator cues, soundboard, polls & rules.'],
+  ['LIVE', 'Creator Monitor', '#/monitor', 'Clean 2nd-screen teleprompter view for the creator — big chat, stats, gifts & private cues.'],
   ['LIVE', 'Games', '#/games', 'Spin Wheel, Subathon Timer, Like Race & 2D-physics Gift Drop for OBS.'],
   ['POST', 'Clips', '#/clips', 'Auto-score session hype spikes on a visual timeline & build ffmpeg cuts.'],
   ['POST', 'Analytics', '#/analytics', 'Multi-session stream charts, platform mix & persistent Viewer Loyalty ranks.'],

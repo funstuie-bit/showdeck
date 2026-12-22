@@ -3,13 +3,13 @@
 
 [Setup]
 AppName=SHOWDECK
-AppVersion=0.7.0
+AppVersion=0.8.0
 AppPublisher=SHOWDECK
 AppPublisherURL=https://github.com/funstuie-bit/showdeck
 DefaultDirName={autopf}\SHOWDECK
 DefaultGroupName=SHOWDECK
 OutputDir=..\..\dist
-OutputBaseFilename=SHOWDECK-0.7.0-windows-x64-Setup
+OutputBaseFilename=SHOWDECK-0.8.0-windows-x64-Setup
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible

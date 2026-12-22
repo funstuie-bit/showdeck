@@ -39,6 +39,7 @@ export const DEFAULT_STATE = {
   goals: { diamonds: 5000, followers: 50, likes: 10000 },
   games: { game: 'none', likeGoal: 1000, board: 10 },
   featured: null,
+  producerCue: null,
   moderation: {
     blockedUsers: [],
     blockedWords: [],
@@ -203,6 +204,18 @@ export function sanitizeFeatured(raw) {
   };
 }
 
+export function sanitizeProducerCue(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const text = String(raw.text ?? '').trim().slice(0, 220);
+  if (!text) return null;
+  const level = ['info', 'warn', 'urgent'].includes(raw.level) ? raw.level : 'info';
+  return {
+    text,
+    level,
+    ts: Number.isFinite(Number(raw.ts)) ? Number(raw.ts) : Date.now(),
+  };
+}
+
 export function sanitizeState(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const goal = sanitizeGoal(r.goal);
@@ -213,6 +226,7 @@ export function sanitizeState(raw) {
     goals,
     games: sanitizeGames(r.games),
     featured: sanitizeFeatured(r.featured),
+    producerCue: sanitizeProducerCue(r.producerCue),
     moderation: sanitizeModeration(r.moderation),
     poll: r.poll && typeof r.poll === 'object' ? deepClone(r.poll) : deepClone(DEFAULT_STATE.poll),
     giveaway: r.giveaway && typeof r.giveaway === 'object' ? deepClone(r.giveaway) : deepClone(DEFAULT_STATE.giveaway),
@@ -290,6 +304,9 @@ export function makeStateStore({ filePath } = {}) {
       if ('tts' in partial) state.tts = sanitizeTts({ ...state.tts, ...partial.tts });
       if ('featured' in partial) {
         state.featured = partial.featured ? sanitizeFeatured(partial.featured) : null;
+      }
+      if ('producerCue' in partial) {
+        state.producerCue = partial.producerCue ? sanitizeProducerCue(partial.producerCue) : null;
       }
       persist();
       return this.get();

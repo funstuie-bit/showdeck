@@ -23,6 +23,9 @@ import {
   injectEvent,
   featureComment,
   clearFeatured,
+  sendProducerCue,
+  clearProducerCue,
+  openCreatorMonitor,
   stopAllAudio,
   resetCounters,
   switchBridgeSource,
@@ -324,6 +327,41 @@ function ensureStyles() {
   border-radius: 5px; padding: 2px 8px; font-size: 10.5px; font-weight: 600; cursor: pointer;
 }
 .live-fpill.active { border-color: var(--accent); color: #fff; background: var(--accent-dim); }
+.live-workspace-tabs {
+  display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 16px;
+  padding-bottom: 12px; border-bottom: 1px solid var(--border);
+}
+.live-wtab {
+  background: var(--panel); border: 1px solid var(--border); color: var(--muted);
+  border-radius: 8px; padding: 7px 15px; font-size: 12.5px; font-weight: 700;
+  cursor: pointer; transition: all 0.14s ease;
+}
+.live-wtab:hover { color: #fff; border-color: var(--accent-border); }
+.live-wtab.active {
+  background: var(--accent-dim); border-color: var(--accent); color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.08);
+}
+.live-desk-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 960px) { .live-desk-grid { grid-template-columns: 1fr; } }
+.live-desk-right { display: flex; flex-direction: column; gap: 16px; }
+.live-desk-grid .live-feed-list { height: 420px; }
+.live-cue-active {
+  margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-size: 12.5px;
+  background: rgba(245, 185, 66, 0.12); border: 1px solid rgba(245, 185, 66, 0.5);
+  color: #ffe399; display: none; align-items: center; justify-content: space-between; gap: 8px;
+}
+.live-cue-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.live-cue-chip {
+  background: var(--bg); border: 1px solid var(--border); color: var(--muted);
+  border-radius: 999px; padding: 3px 10px; font-size: 11.5px; cursor: pointer;
+}
+.live-cue-chip:hover { border-color: var(--warn); color: #fff; }
+.live-monitor-btn {
+  background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #7dd3fc; border-radius: 7px; padding: 6px 14px; font: inherit;
+  font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+.live-monitor-btn:hover { background: #0284c7; border-color: #38bdf8; color: #fff; }
 `;
   document.head.appendChild(style);
 }
@@ -417,6 +455,13 @@ registerTool('live', {
     const headActions = document.createElement('div');
     headActions.className = 'live-head-actions';
 
+    const monitorBtn = document.createElement('button');
+    monitorBtn.type = 'button';
+    monitorBtn.className = 'live-monitor-btn';
+    monitorBtn.textContent = '🖥 Open Creator Monitor';
+    monitorBtn.title = 'Pop out a clean second-screen monitor for the creator (chat, stats, gifts & private cues)';
+    monitorBtn.addEventListener('click', () => openCreatorMonitor());
+
     const resetBtn = document.createElement('button');
     resetBtn.type = 'button';
     resetBtn.className = 'live-btn';
@@ -433,7 +478,7 @@ registerTool('live', {
       emitStatus('all audio stopped', 'warn');
     });
 
-    headActions.append(resetBtn, panicBtn);
+    headActions.append(monitorBtn, resetBtn, panicBtn);
     headRow.append(title, headActions);
     root.appendChild(headRow);
 
@@ -448,6 +493,34 @@ registerTool('live', {
     obsBadge.className = 'live-badge';
     statusLine.append(stateEl, badge, obsBadge);
     root.appendChild(statusLine);
+
+    // -- 4-Tab Producer Workspace Switcher (keeps Desk clean & uncluttered) -
+    const wTabs = document.createElement('div');
+    wTabs.className = 'live-workspace-tabs';
+    let activeWorkspace = 'desk';
+    const workspaces = {};
+    for (const [id, lbl] of [
+      ['desk', 'Producer Desk'],
+      ['engage', 'Engage & Moderation'],
+      ['rules', 'Rules & OBS Overlay'],
+      ['connections', 'Connections & OBS'],
+    ]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'live-wtab' + (id === activeWorkspace ? ' active' : '');
+      btn.dataset.ws = id;
+      btn.textContent = lbl;
+      btn.addEventListener('click', () => {
+        activeWorkspace = id;
+        for (const ch of wTabs.children) ch.classList.toggle('active', ch.dataset.ws === id);
+        for (const [wid, pane] of Object.entries(workspaces)) pane.style.display = wid === id ? '' : 'none';
+      });
+      wTabs.appendChild(btn);
+      const pane = document.createElement('div');
+      pane.style.display = id === activeWorkspace ? '' : 'none';
+      workspaces[id] = pane;
+    }
+    root.append(wTabs, workspaces.desk, workspaces.engage, workspaces.rules, workspaces.connections);
 
     // -- Stream & OBS Connection Bar ---------------------------------------
     const connCard = document.createElement('div');
@@ -521,22 +594,15 @@ registerTool('live', {
     connErr.style.display = 'none';
     connCard.appendChild(connErr);
 
-    // Collapsible More Platforms & OBS section (keeps setup clean until needed)
-    const moreDetails = document.createElement('details');
-    moreDetails.className = 'live-more-box';
-    const hasExtraConnected = Boolean(
-      (s.obs && s.obs.state === 'connected') ||
-      (s.meta.platforms && Object.values(s.meta.platforms).some((p) => p && p.state === 'connected'))
-    );
-    if (hasExtraConnected) moreDetails.open = true;
-    const moreSummary = document.createElement('summary');
-    moreSummary.textContent = 'More Platforms & OBS Studio (Twitch · Kick · YouTube · OBS WebSocket)';
-    moreDetails.appendChild(moreSummary);
+    // Multi-platform & OBS card lives cleanly inside the Connections tab
+    const extraConnCard = document.createElement('div');
+    extraConnCard.className = 'live-card';
+    extraConnCard.innerHTML = '<div class="live-section-title">MORE PLATFORMS (TWITCH · KICK · YOUTUBE · EXTENSION) &amp; OBS STUDIO</div>';
 
     // Multi-platform chat connectors (Twitch + Kick — zero API keys!)
     const multiRow = document.createElement('div');
     multiRow.className = 'live-row';
-    multiRow.style.marginTop = '10px';
+    multiRow.style.marginTop = '4px';
     const twIn = document.createElement('input');
     twIn.className = 'live-input';
     twIn.placeholder = 'Twitch channel (read-only)';
@@ -620,21 +686,23 @@ registerTool('live', {
     });
 
     multiRow.append(twIn, twBtn, twBadge, kkIn, kkBtn, kkBadge);
-    moreDetails.appendChild(multiRow);
+    extraConnCard.appendChild(multiRow);
 
     const ytRow = document.createElement('div');
     ytRow.className = 'live-row';
-    ytRow.style.marginTop = '8px';
+    ytRow.style.marginTop = '10px';
     const extNote = document.createElement('span');
     extNote.className = 'live-muted';
     extNote.textContent = 'Instagram / Facebook / Rumble: load extension/ in Chrome or Brave.';
     ytRow.append(ytIn, ytBtn, ytBadge, extNote);
-    moreDetails.appendChild(ytRow);
+    extraConnCard.appendChild(ytRow);
 
     // OBS row
     const obsRow = document.createElement('div');
     obsRow.className = 'live-row';
-    obsRow.style.marginTop = '10px';
+    obsRow.style.marginTop = '14px';
+    obsRow.style.paddingTop = '12px';
+    obsRow.style.borderTop = '1px solid var(--border)';
     const obsAddrIn = document.createElement('input');
     obsAddrIn.className = 'live-input';
     obsAddrIn.placeholder = '127.0.0.1:4455';
@@ -658,14 +726,14 @@ registerTool('live', {
     obsDiscBtn.className = 'live-btn';
     obsDiscBtn.textContent = 'Disconnect OBS';
     obsRow.append(obsAddrIn, obsPassIn, obsConnBtn, obsRefreshBtn, obsDiscBtn);
-    moreDetails.appendChild(obsRow);
+    extraConnCard.appendChild(obsRow);
 
     const obsScenesBox = document.createElement('div');
     obsScenesBox.className = 'live-obs-scenes';
-    moreDetails.appendChild(obsScenesBox);
+    extraConnCard.appendChild(obsScenesBox);
 
-    connCard.appendChild(moreDetails);
-    root.appendChild(connCard);
+    workspaces.desk.appendChild(connCard);
+    workspaces.connections.appendChild(extraConnCard);
 
     goLiveBtn.addEventListener('click', async () => {
       goLiveBtn.disabled = true;
@@ -723,7 +791,7 @@ registerTool('live', {
     const shares = statCard('shares', 'shares');
     const comments = statCard('comments', 'comments');
     for (const c of [diamonds, likes, follows, shares, comments]) statsGrid.appendChild(c.card);
-    root.appendChild(statsGrid);
+    workspaces.desk.appendChild(statsGrid);
 
     // -- Goal Bar + Highlights + Featured Banner ---------------------------
     const goalCard = document.createElement('div');
@@ -786,7 +854,7 @@ registerTool('live', {
     featuredBar.append(featuredTxt, clearFeatBtn);
 
     goalCard.append(goalHead, track, highlights, featuredBar);
-    root.appendChild(goalCard);
+    workspaces.desk.appendChild(goalCard);
 
     goalInput.addEventListener('change', () => {
       const target = setGoalTarget(goalInput.value);
@@ -801,9 +869,11 @@ registerTool('live', {
       likeGoalIn.value = String(g.likes);
     });
 
-    // -- Two-column middle: Live Feed (left) + Soundboard (right) ----------
+    // -- Two-column Producer Desk: Live Feed (left) + Cue & Soundboard (right) --
     const mid = document.createElement('div');
-    mid.className = 'live-2col';
+    mid.className = 'live-desk-grid';
+    const rightCol = document.createElement('div');
+    rightCol.className = 'live-desk-right';
 
     // Feed card with filter pills (hides repetitive liked x1 spam by default!)
     let feedFilter = 'main'; // 'main' (Chat + Gifts + Follows) | 'chat' | 'all'
@@ -883,8 +953,74 @@ registerTool('live', {
     });
 
     sbCard.append(sbTitle, sbGrid, dropzone);
-    mid.append(feedCard, sbCard);
-    root.appendChild(mid);
+
+    // Producer -> Creator Private Cue Card (shows ONLY on Creator Monitor, never on OBS!)
+    const cueCard = document.createElement('div');
+    cueCard.className = 'live-card';
+    cueCard.style.marginBottom = '0';
+    const cueTitle = document.createElement('div');
+    cueTitle.className = 'live-section-title';
+    cueTitle.innerHTML = '<span>PRODUCER → CREATOR CUE (PRIVATE · NOT ON OBS)</span>';
+    const cueRow = document.createElement('div');
+    cueRow.className = 'live-row';
+    const cueIn = document.createElement('input');
+    cueIn.className = 'live-input';
+    cueIn.style.flex = '1';
+    cueIn.placeholder = 'Flash a private note to the Creator Monitor…';
+    const cueSendBtn = document.createElement('button');
+    cueSendBtn.type = 'button';
+    cueSendBtn.className = 'live-btn primary';
+    cueSendBtn.textContent = 'Send Cue';
+    const cueUrgentBtn = document.createElement('button');
+    cueUrgentBtn.type = 'button';
+    cueUrgentBtn.className = 'live-btn danger';
+    cueUrgentBtn.textContent = 'Urgent';
+    cueSendBtn.addEventListener('click', () => {
+      if (!cueIn.value.trim()) return;
+      sendProducerCue(cueIn.value, 'info');
+      cueIn.value = '';
+    });
+    cueUrgentBtn.addEventListener('click', () => {
+      if (!cueIn.value.trim()) return;
+      sendProducerCue(cueIn.value, 'urgent');
+      cueIn.value = '';
+    });
+    cueIn.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && cueIn.value.trim()) {
+        sendProducerCue(cueIn.value, 'info');
+        cueIn.value = '';
+      }
+    });
+    cueRow.append(cueIn, cueSendBtn, cueUrgentBtn);
+
+    const cueChips = document.createElement('div');
+    cueChips.className = 'live-cue-chips';
+    for (const preset of ['Wrap up in 5 mins', 'Shoutout top gifter', 'Check mic / audio', 'Hydrate break']) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'live-cue-chip';
+      b.textContent = preset;
+      b.addEventListener('click', () => sendProducerCue(preset, 'info'));
+      cueChips.appendChild(b);
+    }
+
+    const cueActiveBar = document.createElement('div');
+    cueActiveBar.className = 'live-cue-active';
+    const cueActiveTxt = document.createElement('span');
+    const cueClearBtn = document.createElement('button');
+    cueClearBtn.type = 'button';
+    cueClearBtn.className = 'live-btn';
+    cueClearBtn.textContent = 'Clear';
+    cueClearBtn.addEventListener('click', () => clearProducerCue());
+    cueActiveBar.append(cueActiveTxt, cueClearBtn);
+
+    cueCard.append(cueTitle, cueRow, cueChips, cueActiveBar);
+
+    sbCard.style.marginBottom = '0';
+    feedCard.style.marginBottom = '0';
+    rightCol.append(cueCard, sbCard);
+    mid.append(feedCard, rightCol);
+    workspaces.desk.appendChild(mid);
 
     // -- Engagement, Media Library, Moderation & TTS Deck ------------------
     const engCard = document.createElement('div');
@@ -1171,7 +1307,7 @@ registerTool('live', {
     engPanels.modtts.append(modRow1, blockedChips, ttsRow);
 
     engCard.append(engTitle, engTabs, engPanels.poll, engPanels.giveaway, engPanels.loyalty, engPanels.media, engPanels.modtts);
-    root.appendChild(engCard);
+    workspaces.engage.appendChild(engCard);
 
     // -- Rules Engine Card -------------------------------------------------
     const rulesCard = document.createElement('div');
@@ -1263,7 +1399,7 @@ registerTool('live', {
 
     addForm.append(formTop, thenBtns, thenList, saveRow);
     rulesCard.append(rulesTitle, alertBanner, rulesList, addForm);
-    root.appendChild(rulesCard);
+    workspaces.rules.appendChild(rulesCard);
 
     // -- Visual OBS Widget Builder + Live Preview --------------------------
     const wbCard = document.createElement('div');
@@ -1378,7 +1514,7 @@ registerTool('live', {
     });
 
     wbCard.append(checksRow, optsRow, urlRow, previewShell);
-    root.appendChild(wbCard);
+    workspaces.rules.appendChild(wbCard);
 
     function currentOverlayUrl() {
       const origin = (location.protocol === 'http:' || location.protocol === 'https:')
@@ -1476,7 +1612,7 @@ registerTool('live', {
     logList.id = 'live-action-log';
 
     dbgCard.append(dbgTitle, injControls, logTitle, logList);
-    root.appendChild(dbgCard);
+    workspaces.rules.appendChild(dbgCard);
 
     el.appendChild(root);
 
@@ -2080,6 +2216,13 @@ registerTool('live', {
         featuredBar.style.display = '';
       } else {
         featuredBar.style.display = 'none';
+      }
+
+      if (s.producerCue && s.producerCue.text) {
+        cueActiveTxt.textContent = (s.producerCue.level === 'urgent' ? '🚨 ' : '📣 ') + 'On Creator Monitor: "' + s.producerCue.text + '"';
+        cueActiveBar.style.display = 'flex';
+      } else {
+        cueActiveBar.style.display = 'none';
       }
 
       if (s.activeAlert && s.activeAlert.text) {

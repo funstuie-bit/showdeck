@@ -52,6 +52,7 @@ const state = {
   goals: { diamonds: GOAL_DEFAULT, followers: 50, likes: 10000 },
   games: { game: 'none', likeGoal: 1000, board: 10 },
   featured: null,
+  producerCue: null,
   activeAlert: null,
   feed: [],
   actionLog: [],
@@ -180,7 +181,8 @@ function postState(partial) {
 }
 
 function isObsRoute() {
-  return location.hash.replace(/^#\/?/, '').split('?')[0].trim() === 'overlay-live';
+  const r = location.hash.replace(/^#\/?/, '').split('?')[0].trim();
+  return r === 'overlay-live' || r === 'monitor';
 }
 
 // -- formatting & logging ---------------------------------------------------
@@ -435,6 +437,7 @@ function applyBridgeState(remote) {
   if (remote.timer) state.timer = { ...state.timer, ...remote.timer };
   if (remote.tts) state.tts = { ...state.tts, ...remote.tts };
   if ('featured' in remote) state.featured = remote.featured || null;
+  if ('producerCue' in remote) state.producerCue = remote.producerCue || null;
   busEmit('session:updated', { kind: 'state' });
 }
 
@@ -847,6 +850,35 @@ export async function clearFeatured() {
   state.featured = null;
   addActionLog('cleared featured comment from overlay');
   busEmit('session:updated', { kind: 'featured' });
+}
+
+/** Send a private Producer -> Creator Cue to the Creator Monitor (never shown on OBS!). */
+export function sendProducerCue(text, level = 'info') {
+  const clean = String(text || '').trim().slice(0, 220);
+  if (!clean) return clearProducerCue();
+  state.producerCue = { text: clean, level, ts: Date.now() };
+  postState({ producerCue: state.producerCue });
+  addActionLog('cue → creator monitor: "' + clean + '"');
+  busEmit('session:updated', { kind: 'cue' });
+  return state.producerCue;
+}
+
+export function clearProducerCue() {
+  state.producerCue = null;
+  postState({ producerCue: null });
+  addActionLog('cleared producer cue');
+  busEmit('session:updated', { kind: 'cue' });
+}
+
+/** Open the dedicated Creator Monitor in a separate window (native window on macOS!). */
+export function openCreatorMonitor() {
+  const origin = (location.protocol === 'http:' || location.protocol === 'https:')
+    ? location.origin
+    : 'http://127.0.0.1:7777';
+  const url = origin + '/#/monitor';
+  const w = window.open(url, 'showdeck-monitor', 'width=1160,height=760,menubar=no,toolbar=no,location=no,status=no');
+  if (w && w.focus) w.focus();
+  return w;
 }
 
 export function stopAllAudio() {
