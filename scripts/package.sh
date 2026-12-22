@@ -17,7 +17,7 @@
 set -e
 cd "$(dirname "$0")/.."
 
-VERSION="${1:-0.6.0}"
+VERSION="${1:-0.7.0}"
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 RAW_ARCH="${2:-$(uname -m)}"
 case "$RAW_ARCH" in
@@ -61,34 +61,36 @@ if [ "$OS" = "darwin" ]; then
     cp assets/SHOWDECK.icns "$APP/Contents/Resources/SHOWDECK.icns"
   fi
 
-  cat > "$APP/Contents/MacOS/launch" <<'LAUNCH'
+  # Compile native macOS Cocoa launcher (stops Dock bounce, clicking Dock opens
+  # browser, adds Menu Bar S. icon, and Cmd+Q / Dock Quit cleanly stops bridge).
+  if [ "$ARCH" = "arm64" ]; then
+    CLANG_ARCH="arm64"
+  else
+    CLANG_ARCH="x86_64"
+  fi
+  if command -v clang >/dev/null 2>&1 && [ -f packaging/macos/ShowdeckLauncher.m ]; then
+    echo "[package] compiling native macOS Cocoa launcher ($CLANG_ARCH)..."
+    clang -O2 -fobjc-arc -arch "$CLANG_ARCH" -mmacosx-version-min=12.0 -framework Cocoa \
+      packaging/macos/ShowdeckLauncher.m \
+      -o "$APP/Contents/MacOS/SHOWDECK"
+    chmod +x "$APP/Contents/MacOS/SHOWDECK"
+  else
+    cat > "$APP/Contents/MacOS/SHOWDECK" <<'LAUNCH'
 #!/bin/sh
-# Self-contained SHOWDECK.app launcher.
-# Serves UI from Contents/Resources/ui and stores user settings, sessions,
-# state & custom sounds in ~/Library/Application Support/SHOWDECK.
 MACOS="$(cd "$(dirname "$0")" && pwd)"
 RES="$MACOS/../Resources"
 DATA="$HOME/Library/Application Support/SHOWDECK"
 mkdir -p "$DATA"
-
-# If SHOWDECK is already running on 127.0.0.1:7777, just open the browser tab!
 if curl -fsS --max-time 1 http://127.0.0.1:7777/api/status >/dev/null 2>&1; then
   open "http://127.0.0.1:7777"
   exit 0
 fi
-
 export SHOWDECK_UI_DIR="$RES/ui"
 export SHOWDECK_DATA_DIR="$DATA"
-
-# First-ever launch (no showdeck.conf yet): start in Mock Mode so the creator
-# immediately sees live events, alerts & games working out of the box.
-if [ ! -f "$DATA/showdeck.conf" ]; then
-  exec "$MACOS/showdeck-bin" --mock "$@"
-else
-  exec "$MACOS/showdeck-bin" "$@"
-fi
+exec "$MACOS/showdeck-bin" "$@"
 LAUNCH
-  chmod +x "$APP/Contents/MacOS/launch"
+    chmod +x "$APP/Contents/MacOS/SHOWDECK"
+  fi
 
   cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -100,7 +102,7 @@ LAUNCH
   <key>CFBundleIdentifier</key><string>dev.showdeck.app</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleExecutable</key><string>launch</string>
+  <key>CFBundleExecutable</key><string>SHOWDECK</string>
   <key>CFBundleIconFile</key><string>SHOWDECK</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>

@@ -291,6 +291,39 @@ function ensureStyles() {
 }
 .live-chip button { background: none; border: none; color: var(--muted); cursor: pointer; padding: 0; font-size: 12px; }
 .live-chip button:hover { color: var(--accent); }
+.live-state-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 11px 14px; border-radius: 10px; margin-bottom: 12px;
+  border: 1px solid rgba(61, 214, 140, 0.5); background: rgba(61, 214, 140, 0.1);
+}
+.live-state-banner.demo {
+  border-color: rgba(245, 185, 66, 0.55); background: rgba(245, 185, 66, 0.12);
+}
+.live-state-banner strong { color: #fff; font-size: 13.5px; display: block; }
+.live-state-banner span { color: var(--muted); font-size: 12px; }
+.live-btn.danger {
+  border-color: rgba(230, 57, 70, 0.65); background: rgba(230, 57, 70, 0.16);
+  color: #ffb0b6; font-weight: 700;
+}
+.live-btn.danger:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+.live-more-box {
+  margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border);
+}
+.live-more-box summary {
+  cursor: pointer; font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted);
+  user-select: none; list-style: none; display: flex; align-items: center; gap: 6px;
+}
+.live-more-box summary::-webkit-details-marker { display: none; }
+.live-more-box summary::before { content: '▸'; font-size: 12px; color: var(--accent); transition: transform 0.15s ease; }
+.live-more-box[open] summary::before { content: '▾'; }
+.live-more-box summary:hover { color: #fff; }
+.live-filter-pills { display: inline-flex; gap: 4px; }
+.live-fpill {
+  background: var(--bg); border: 1px solid var(--border); color: var(--muted);
+  border-radius: 5px; padding: 2px 8px; font-size: 10.5px; font-weight: 600; cursor: pointer;
+}
+.live-fpill.active { border-color: var(--accent); color: #fff; background: var(--accent-dim); }
 `;
   document.head.appendChild(style);
 }
@@ -421,8 +454,27 @@ registerTool('live', {
     connCard.className = 'live-card';
     const connTitle = document.createElement('div');
     connTitle.className = 'live-section-title';
-    connTitle.textContent = 'STREAM SOURCE & OBS CONNECTION';
+    connTitle.textContent = 'STEP 1 — CONNECT YOUR STREAM OR TRY DEMO MODE';
     connCard.appendChild(connTitle);
+
+    // Clear active connection banner (impossible to miss how to Disconnect or Stop Demo!)
+    const activeBanner = document.createElement('div');
+    activeBanner.className = 'live-state-banner';
+    activeBanner.style.display = 'none';
+    const activeBannerText = document.createElement('div');
+    const activeBannerStop = document.createElement('button');
+    activeBannerStop.type = 'button';
+    activeBannerStop.className = 'live-btn danger';
+    activeBannerStop.textContent = '■ Disconnect';
+    activeBannerStop.addEventListener('click', async () => {
+      connErr.style.display = 'none';
+      activeBannerStop.disabled = true;
+      await switchBridgeSource({ mode: 'idle', saveConf: true });
+      activeBannerStop.disabled = false;
+      emitStatus('disconnected — standby', 'warn');
+    });
+    activeBanner.append(activeBannerText, activeBannerStop);
+    connCard.appendChild(activeBanner);
 
     const srcRow = document.createElement('div');
     srcRow.className = 'live-row';
@@ -430,12 +482,12 @@ registerTool('live', {
     handleIn.className = 'live-input';
     handleIn.placeholder = '@tiktok_handle';
     handleIn.value = s.meta.handle || '';
-    handleIn.style.width = '160px';
+    handleIn.style.width = '165px';
     const keyIn = document.createElement('input');
     keyIn.className = 'live-input';
     keyIn.type = 'password';
     keyIn.placeholder = s.meta.hasKey ? 'EulerStream key (saved)' : 'EulerStream key (optional)';
-    keyIn.style.width = '200px';
+    keyIn.style.width = '195px';
     const saveConfLbl = document.createElement('label');
     saveConfLbl.className = 'live-muted';
     saveConfLbl.style.cssText = 'display:inline-flex;align-items:center;gap:4px;cursor:pointer';
@@ -452,15 +504,34 @@ registerTool('live', {
     const mockBtn = document.createElement('button');
     mockBtn.type = 'button';
     mockBtn.className = 'live-btn';
-    mockBtn.textContent = 'Mock Mode';
+    mockBtn.textContent = '▶ Try Demo Mode';
+    mockBtn.title = 'Simulate fake chat, likes & gifts so you can test offline';
 
     const idleBtn = document.createElement('button');
     idleBtn.type = 'button';
-    idleBtn.className = 'live-btn';
-    idleBtn.textContent = 'Stop source';
+    idleBtn.className = 'live-btn danger';
+    idleBtn.textContent = '■ Disconnect';
+    idleBtn.style.display = 'none';
 
     srcRow.append(handleIn, keyIn, goLiveBtn, mockBtn, idleBtn, saveConfLbl);
     connCard.appendChild(srcRow);
+
+    const connErr = document.createElement('div');
+    connErr.className = 'live-err';
+    connErr.style.display = 'none';
+    connCard.appendChild(connErr);
+
+    // Collapsible More Platforms & OBS section (keeps setup clean until needed)
+    const moreDetails = document.createElement('details');
+    moreDetails.className = 'live-more-box';
+    const hasExtraConnected = Boolean(
+      (s.obs && s.obs.state === 'connected') ||
+      (s.meta.platforms && Object.values(s.meta.platforms).some((p) => p && p.state === 'connected'))
+    );
+    if (hasExtraConnected) moreDetails.open = true;
+    const moreSummary = document.createElement('summary');
+    moreSummary.textContent = 'More Platforms & OBS Studio (Twitch · Kick · YouTube · OBS WebSocket)';
+    moreDetails.appendChild(moreSummary);
 
     // Multi-platform chat connectors (Twitch + Kick — zero API keys!)
     const multiRow = document.createElement('div');
@@ -549,7 +620,7 @@ registerTool('live', {
     });
 
     multiRow.append(twIn, twBtn, twBadge, kkIn, kkBtn, kkBadge);
-    connCard.appendChild(multiRow);
+    moreDetails.appendChild(multiRow);
 
     const ytRow = document.createElement('div');
     ytRow.className = 'live-row';
@@ -558,12 +629,7 @@ registerTool('live', {
     extNote.className = 'live-muted';
     extNote.textContent = 'Instagram / Facebook / Rumble: load extension/ in Chrome or Brave.';
     ytRow.append(ytIn, ytBtn, ytBadge, extNote);
-    connCard.appendChild(ytRow);
-
-    const connErr = document.createElement('div');
-    connErr.className = 'live-err';
-    connErr.style.display = 'none';
-    connCard.appendChild(connErr);
+    moreDetails.appendChild(ytRow);
 
     // OBS row
     const obsRow = document.createElement('div');
@@ -592,12 +658,13 @@ registerTool('live', {
     obsDiscBtn.className = 'live-btn';
     obsDiscBtn.textContent = 'Disconnect OBS';
     obsRow.append(obsAddrIn, obsPassIn, obsConnBtn, obsRefreshBtn, obsDiscBtn);
-    connCard.appendChild(obsRow);
+    moreDetails.appendChild(obsRow);
 
     const obsScenesBox = document.createElement('div');
     obsScenesBox.className = 'live-obs-scenes';
-    connCard.appendChild(obsScenesBox);
+    moreDetails.appendChild(obsScenesBox);
 
+    connCard.appendChild(moreDetails);
     root.appendChild(connCard);
 
     goLiveBtn.addEventListener('click', async () => {
@@ -622,14 +689,14 @@ registerTool('live', {
 
     mockBtn.addEventListener('click', async () => {
       connErr.style.display = 'none';
-      await switchBridgeSource({ mode: 'mock', saveConf: saveConfCb.checked });
-      emitStatus('mock mode running', 'ok');
+      await switchBridgeSource({ mode: 'mock', saveConf: false });
+      emitStatus('demo mode running', 'warn');
     });
 
     idleBtn.addEventListener('click', async () => {
       connErr.style.display = 'none';
-      await switchBridgeSource({ mode: 'idle', saveConf: saveConfCb.checked });
-      emitStatus('event source stopped', 'warn');
+      await switchBridgeSource({ mode: 'idle', saveConf: true });
+      emitStatus('disconnected — standby', 'warn');
     });
 
     obsConnBtn.addEventListener('click', async () => {
@@ -738,12 +805,30 @@ registerTool('live', {
     const mid = document.createElement('div');
     mid.className = 'live-2col';
 
-    // Feed card
+    // Feed card with filter pills (hides repetitive liked x1 spam by default!)
+    let feedFilter = 'main'; // 'main' (Chat + Gifts + Follows) | 'chat' | 'all'
     const feedCard = document.createElement('div');
     feedCard.className = 'live-card';
     const feedTitle = document.createElement('div');
     feedTitle.className = 'live-section-title';
-    feedTitle.textContent = 'LIVE FEED (STAR ANY COMMENT TO SPOTLIGHT ON STREAM)';
+    const feedTitleLbl = document.createElement('span');
+    feedTitleLbl.textContent = 'LIVE FEED (★ SPOTLIGHT · 🚫 BLOCK)';
+    const filterPills = document.createElement('div');
+    filterPills.className = 'live-filter-pills';
+    for (const [id, lbl] of [['main', 'Chat & Gifts'], ['chat', 'Chat Only'], ['all', 'All (incl. likes)']]) {
+      const p = document.createElement('button');
+      p.type = 'button';
+      p.className = 'live-fpill' + (id === feedFilter ? ' active' : '');
+      p.dataset.filter = id;
+      p.textContent = lbl;
+      p.addEventListener('click', () => {
+        feedFilter = id;
+        for (const ch of filterPills.children) ch.classList.toggle('active', ch.dataset.filter === id);
+        renderFeed();
+      });
+      filterPills.appendChild(p);
+    }
+    feedTitle.append(feedTitleLbl, filterPills);
     const feedList = document.createElement('div');
     feedList.className = 'live-feed-list';
     feedCard.append(feedTitle, feedList);
@@ -1709,14 +1794,21 @@ registerTool('live', {
 
     function renderFeed() {
       feedList.replaceChildren();
-      if (s.feed.length === 0) {
+      const visible = s.feed.filter((ev) => {
+        if (feedFilter === 'chat') return ev.type === 'comment';
+        if (feedFilter === 'main') return ev.type !== 'like' && ev.type !== 'system';
+        return true;
+      });
+      if (visible.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'live-muted';
-        empty.textContent = 'Waiting for events — click "Mock Mode" or "FIRE EVENT" to test.';
+        empty.textContent = s.feed.length > 0
+          ? 'No messages match this filter yet (likes are still counted in the LIKES box above).'
+          : 'Waiting for events — connect a live stream or click "Try Demo Mode" above.';
         feedList.appendChild(empty);
         return;
       }
-      for (const ev of s.feed) {
+      for (const ev of visible) {
         const line = document.createElement('div');
         line.className = feedClass(ev.type) + (ev._blocked ? ' ev-blocked' : '');
         const plat = String(ev.platform || '').toLowerCase();
@@ -1925,8 +2017,38 @@ registerTool('live', {
       stateEl.textContent = txt;
       emitStatus(txt, statusCls(st));
 
-      badge.textContent = 'source: ' + (s.meta.mode === 'mock' ? 'mock' : (s.meta.source || 'idle'));
+      badge.textContent = 'source: ' + (s.meta.mode === 'mock' ? 'demo mode' : (s.meta.source || 'standby'));
       badge.className = 'live-badge' + (s.meta.mode === 'tiktok' ? ' ok' : '');
+
+      // Keep the Active Connection Banner and primary buttons super clear!
+      if (s.meta.mode === 'mock') {
+        activeBanner.style.display = 'flex';
+        activeBanner.className = 'live-state-banner demo';
+        activeBannerText.innerHTML =
+          '<strong>● Demo Mode Active (Simulated Fake Events)</strong>' +
+          '<span>Great for testing rules, alerts &amp; OBS offline. Stop anytime or connect a real TikTok handle below.</span>';
+        activeBannerStop.textContent = '■ Stop Demo Mode';
+        idleBtn.style.display = '';
+        idleBtn.textContent = '■ Stop Demo';
+        mockBtn.style.display = 'none';
+        goLiveBtn.textContent = 'Switch to TikTok LIVE';
+      } else if (s.meta.mode === 'tiktok' && s.meta.handle) {
+        activeBanner.style.display = 'flex';
+        activeBanner.className = 'live-state-banner';
+        activeBannerText.innerHTML =
+          `<strong>● Connected to @${s.meta.handle} (TikTok LIVE)</strong>` +
+          '<span>Receiving live stream chat, likes &amp; gifts. Click Disconnect to leave this stream.</span>';
+        activeBannerStop.textContent = '■ Disconnect @' + s.meta.handle;
+        idleBtn.style.display = '';
+        idleBtn.textContent = '■ Disconnect';
+        mockBtn.style.display = '';
+        goLiveBtn.textContent = 'Switch Handle';
+      } else {
+        activeBanner.style.display = 'none';
+        idleBtn.style.display = 'none';
+        mockBtn.style.display = '';
+        goLiveBtn.textContent = 'Connect TikTok LIVE';
+      }
 
       if (s.meta.lastError) {
         connErr.textContent = s.meta.lastError;

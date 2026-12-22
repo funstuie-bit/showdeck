@@ -23,10 +23,10 @@
 
 ## Install
 
-* **macOS (Apple Silicon & Intel):** Download the `.dmg` from [**GitHub Releases**](https://github.com/funstuie-bit/showdeck/releases), drag **SHOWDECK.app** to **Applications**, and open it. *(Before Apple notarisation, right-click → Open on first launch.)*
+* **macOS (Apple Silicon & Intel):** Download the `.dmg` from [**GitHub Releases**](https://github.com/funstuie-bit/showdeck/releases), drag **SHOWDECK.app** to **Applications**, and open it. *(Before Apple notarisation, right-click → Open on first launch.)* Includes a native Mac launcher with a **`S.`** menu bar icon — click the Dock icon anytime to reopen, and press `⌘Q` or **Quit SHOWDECK** to shut down cleanly.
 * **Windows:** Download the `.zip` from [**GitHub Releases**](https://github.com/funstuie-bit/showdeck/releases), extract, and double-click **Start SHOWDECK.bat**.
 
-Once open, connect your **TikTok** `@handle` (with optional [EulerStream](https://eulerstream.dev) API key), join **YouTube Live**, **Twitch**, or **Kick** chat with zero API keys, and link **OBS WebSocket** right inside the **Live Panel** — or click **Rehearse in Mock Mode** to try everything offline. Want **Instagram Live, Facebook Live, or Rumble** chat too? Load the bundled [extension/](extension/README.md) folder in Chrome or Brave in 3 clicks. Quit anytime with the **Stop the SHOWDECK server** button on the Launchpad.
+Once open, SHOWDECK starts cleanly in **Standby** — follow the built-in 5-minute walkthrough on the Launchpad (or [docs/TESTING-GUIDE.md](docs/TESTING-GUIDE.md)) to try **Demo Mode**, connect your **TikTok** `@handle`, **YouTube Live**, **Twitch**, **Kick**, or **OBS WebSocket**, or quit anytime from the **⏻ Quit SHOWDECK** button in the bottom-right bar. Want **Instagram Live, Facebook Live, or Rumble** chat too? Load the bundled [extension/](extension/README.md) folder in Chrome or Brave in 3 clicks.
 
 <details>
 <summary><strong>Developers: Run from source, CLI flags, local ingest API, Homebrew &amp; packaging</strong></summary>
@@ -55,7 +55,7 @@ node --test bridge/tests/
 ```
 
 **Build installers / Homebrew / Apple notarisation:**
-* Local macOS `.dmg`: `sh scripts/package.sh 0.6.0`
+* Local macOS `.dmg`: `sh scripts/package.sh 0.7.0`
 * Automated cross-platform releases: push a `v*` tag (`.github/workflows/release.yml`)
 * Homebrew Cask & Apple Developer signing guide: [docs/INSTALL-AND-SIGNING.md](docs/INSTALL-AND-SIGNING.md)
 

@@ -858,18 +858,21 @@ export function stopAllAudio() {
   addActionLog('PANIC MUTE — stopped all sounds & TTS');
 }
 
-export function resetCounters() {
+export function resetCounters({ clearFeed = false } = {}) {
   state.stats = { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0 };
   state.latestFollower = null;
   state.topGifter = { user: null, total: 0 };
   state.giftTotals.clear();
-  addActionLog('session counters reset');
+  if (clearFeed) state.feed = [];
+  addActionLog(clearFeed ? 'switched stream — cleared previous stats & feed' : 'session counters reset');
   busEmit('session:updated', { kind: 'stats' });
 }
 
 // -- Bridge control APIs ----------------------------------------------------
 
 export async function switchBridgeSource(opts) {
+  const prevMode = state.meta.mode;
+  const prevHandle = state.meta.handle;
   const res = await fetch('/api/connect', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'showdeck' },
@@ -877,7 +880,17 @@ export async function switchBridgeSource(opts) {
   });
   const data = await res.json().catch(() => ({ ok: false, error: 'HTTP ' + res.status }));
   if (data.status) {
+    const nextMode = data.status.mode;
+    const nextHandle = data.status.handle;
     state.meta = { ...state.meta, ...data.status };
+    // Auto-clear stale Demo/Mock or previous stream stats whenever switching sources
+    // so fake demo diamonds never bleed into a real live stream!
+    const changedSource =
+      prevMode !== nextMode ||
+      (nextMode === 'tiktok' && prevHandle && nextHandle && prevHandle !== nextHandle);
+    if (changedSource && (prevMode === 'mock' || nextMode === 'tiktok' || nextMode === 'mock')) {
+      resetCounters({ clearFeed: true });
+    }
     busEmit('session:updated', { kind: 'meta' });
   }
   return data;

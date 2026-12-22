@@ -26,7 +26,7 @@ import { pickWheelSlice } from '../../ui/js/core/engage-core.js';
 
 const DEFAULT_PORT = 7777;
 const DEFAULT_MOCK_RATE = 0.5; // events per second
-export const APP_VERSION = '0.6.0';
+export const APP_VERSION = '0.7.0';
 
 /** Standard writable per-user data directory when running as a packaged app. */
 export function defaultPackagedDataDir(platform = process.platform, env = process.env, home = homedir()) {

@@ -95,19 +95,79 @@ function applyStudioAccent(hex) {
 
 function updateOnAirBadge() {
   const pill = document.getElementById('on-air-badge');
+  const stopBtn = document.getElementById('sidebar-stop-btn');
   if (!pill) return;
   const txt = pill.querySelector('.on-air-txt');
   const s = getState();
   const mode = s && s.meta ? s.meta.mode : 'idle';
+  pill.classList.remove('live', 'demo');
   if (mode === 'tiktok' && s.meta.handle) {
     pill.classList.add('live');
-    if (txt) txt.textContent = 'ON AIR · @' + s.meta.handle.slice(0, 12);
+    if (txt) txt.textContent = 'LIVE · @' + s.meta.handle.slice(0, 12);
+    if (stopBtn) {
+      stopBtn.style.display = 'block';
+      stopBtn.className = 'sidebar-stop-btn';
+      stopBtn.textContent = '■ Disconnect @' + s.meta.handle.slice(0, 12);
+    }
   } else if (mode === 'mock') {
-    pill.classList.add('live');
-    if (txt) txt.textContent = 'ON AIR · MOCK';
+    pill.classList.add('demo');
+    if (txt) txt.textContent = 'DEMO MODE';
+    if (stopBtn) {
+      stopBtn.style.display = 'block';
+      stopBtn.className = 'sidebar-stop-btn demo';
+      stopBtn.textContent = '■ Stop Demo Mode';
+    }
   } else {
-    pill.classList.remove('live');
     if (txt) txt.textContent = 'STANDBY';
+    if (stopBtn) stopBtn.style.display = 'none';
+  }
+}
+
+function wireGlobalShellControls() {
+  const stopBtn = document.getElementById('sidebar-stop-btn');
+  if (stopBtn && !stopBtn.dataset.wired) {
+    stopBtn.dataset.wired = '1';
+    stopBtn.addEventListener('click', async () => {
+      stopBtn.disabled = true;
+      await switchBridgeSource({ mode: 'idle', saveConf: true });
+      stopBtn.disabled = false;
+      emitStatus('stream disconnected — standby', 'warn');
+    });
+  }
+
+  const quitBtn = document.getElementById('quit-app-btn');
+  if (quitBtn && !quitBtn.dataset.wired) {
+    quitBtn.dataset.wired = '1';
+    let armed = false;
+    let disarmTimer = null;
+    quitBtn.addEventListener('click', async () => {
+      if (!armed) {
+        armed = true;
+        quitBtn.classList.add('confirm');
+        quitBtn.textContent = 'Click again to Quit';
+        clearTimeout(disarmTimer);
+        disarmTimer = setTimeout(() => {
+          armed = false;
+          quitBtn.classList.remove('confirm');
+          quitBtn.textContent = '⏻ Quit SHOWDECK';
+        }, 4000);
+        return;
+      }
+      clearTimeout(disarmTimer);
+      quitBtn.disabled = true;
+      quitBtn.textContent = 'Stopping...';
+      try {
+        await fetch('/shutdown', { method: 'POST', headers: { 'X-Requested-With': 'showdeck' } });
+      } catch { /* server may exit before reply finishes */ }
+      const overlay = document.createElement('div');
+      overlay.className = 'shutdown-overlay';
+      overlay.innerHTML =
+        '<div class="shutdown-card">' +
+        '<h2>SHOWDECK has stopped</h2>' +
+        '<p>The local server is shut down cleanly. You can close this browser tab now — or reopen SHOWDECK from Applications anytime.</p>' +
+        '</div>';
+      document.body.appendChild(overlay);
+    });
   }
 }
 
@@ -196,6 +256,24 @@ function ensureHomeStyles() {
 }
 .hm-sess-name { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--text); }
 .hm-sess-meta { color: var(--muted); font-size: 11.5px; }
+.hm-active-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px 16px; border-radius: 12px; margin-bottom: 16px;
+  border: 1px solid rgba(61, 214, 140, 0.45); background: rgba(61, 214, 140, 0.1);
+}
+.hm-active-banner.demo {
+  border-color: rgba(245, 185, 66, 0.55); background: rgba(245, 185, 66, 0.12);
+}
+.hm-active-banner strong { color: #fff; font-size: 13.5px; }
+.hm-active-banner span { color: var(--muted); font-size: 12.5px; display: block; margin-top: 2px; }
+.hm-steps { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; color: var(--muted); }
+.hm-steps li { display: flex; gap: 8px; align-items: flex-start; }
+.hm-step-num {
+  flex: none; width: 20px; height: 20px; border-radius: 999px; display: inline-flex;
+  align-items: center; justify-content: center; font-family: var(--font-mono); font-size: 10.5px;
+  font-weight: 700; background: var(--accent-dim); border: 1px solid var(--accent-border); color: #fff;
+}
+.hm-steps b { color: var(--text); }
 .hm-foot {
   margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--border);
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
@@ -205,13 +283,14 @@ function ensureHomeStyles() {
 }
 
 const TOOL_CARDS = [
-  ['MAKE', 'Brand Kit', '#/brand', 'Channel name, colors, logo & all 6 social handles synced to OBS.'],
+  ['MAKE', 'Brand Kit', '#/brand', 'Channel name, colours, logo & all 6 social handles synced to OBS.'],
   ['MAKE', 'Overlay', '#/overlay', '20 live-preview presets, snap guides, resize handles & 16:9 / 9:16 PNGs.'],
   ['MAKE', 'Scene', '#/scene', 'Full-frame scenes (Breaking News, Versus, Starting Soon) with templates.'],
   ['MAKE', 'Thumbnail', '#/thumb', 'Chroma-key subject cutouts + bold outlined titles exported at 1280×720.'],
-  ['LIVE', 'Live Panel', '#/live', 'Connect TikTok LIVE & OBS, soundboard, gift rules & live OBS preview.'],
-  ['LIVE', 'Games', '#/games', 'Like Race & physics Gift Drop mini-games with live OBS preview.'],
+  ['LIVE', 'Live Panel', '#/live', 'Connect TikTok, YouTube, Twitch, Kick & OBS — chat, polls, soundboard & rules.'],
+  ['LIVE', 'Games', '#/games', 'Spin Wheel, Subathon Timer, Like Race & 2D-physics Gift Drop for OBS.'],
   ['POST', 'Clips', '#/clips', 'Auto-score session hype spikes on a visual timeline & build ffmpeg cuts.'],
+  ['POST', 'Analytics', '#/analytics', 'Multi-session stream charts, platform mix & persistent Viewer Loyalty ranks.'],
   ['POST', 'Post', '#/post', 'Check character limits, ad-safety flags & copy formatted handle lines.'],
   ['POST', 'Calendar', '#/calendar', 'Drag-and-drop weekly stream planner with .ics calendar export.'],
   ['PROTECT', 'Safety', '#/safety', 'Verify loopback-only ports on Mac, Linux & Windows with plain-text scripts.'],
@@ -236,32 +315,66 @@ registerTool('home', {
     const lede = document.createElement('p');
     lede.className = 'lede';
     lede.textContent =
-      'Local-first creator toolkit for live streamers. Everything runs on 127.0.0.1 — no cloud, no account, nothing uploaded.';
+      'Local-first creator studio for live streamers. Runs 100% on your computer (127.0.0.1) — quit anytime from the bottom-right button or your Mac menu bar.';
     heroText.append(h, lede);
 
     const heroBtns = document.createElement('div');
     heroBtns.className = 'hm-hero-btns';
-    const mockBtn = document.createElement('button');
-    mockBtn.type = 'button';
-    mockBtn.className = 'hm-btn primary';
-    mockBtn.textContent = '▶ Rehearse in Mock Mode';
-    mockBtn.addEventListener('click', async () => {
-      mockBtn.disabled = true;
-      await switchBridgeSource({ mode: 'mock' });
-      mockBtn.disabled = false;
-      location.hash = '#/live';
-    });
+    const primaryBtn = document.createElement('button');
+    primaryBtn.type = 'button';
+    primaryBtn.className = 'hm-btn primary';
+    primaryBtn.textContent = '▶ Try Demo Mode';
     const openLive = document.createElement('a');
     openLive.className = 'hm-btn';
     openLive.href = '#/live';
-    openLive.textContent = 'Open Live Panel';
-    heroBtns.append(mockBtn, openLive);
+    openLive.textContent = 'Open Live Panel →';
+    heroBtns.append(primaryBtn, openLive);
     hero.append(heroText, heroBtns);
     root.appendChild(hero);
 
-    // Top status & pre-stream checklist
+    // Clear Active Stream / Demo Mode Banner (hidden when Standby)
+    const activeBanner = document.createElement('div');
+    activeBanner.className = 'hm-active-banner';
+    activeBanner.style.display = 'none';
+    const activeInfo = document.createElement('div');
+    const activeStopBtn = document.createElement('button');
+    activeStopBtn.type = 'button';
+    activeStopBtn.className = 'hm-btn danger';
+    activeStopBtn.addEventListener('click', async () => {
+      activeStopBtn.disabled = true;
+      await switchBridgeSource({ mode: 'idle', saveConf: true });
+      activeStopBtn.disabled = false;
+    });
+    activeBanner.append(activeInfo, activeStopBtn);
+    root.appendChild(activeBanner);
+
+    primaryBtn.addEventListener('click', async () => {
+      const s = getState();
+      primaryBtn.disabled = true;
+      if (s.meta.mode === 'mock' || s.meta.mode === 'tiktok') {
+        await switchBridgeSource({ mode: 'idle', saveConf: true });
+      } else {
+        await switchBridgeSource({ mode: 'mock', saveConf: false });
+        location.hash = '#/live';
+      }
+      primaryBtn.disabled = false;
+    });
+
+    // Top 2-col: Quick Setup Guide + Pre-Stream Checklist
     const topGrid = document.createElement('div');
     topGrid.className = 'hm-grid-2';
+
+    const guideCard = document.createElement('div');
+    guideCard.className = 'hm-card';
+    guideCard.innerHTML =
+      '<div class="hm-sec">START HERE — 5-MINUTE TEST WALKTHROUGH</div>' +
+      '<ol class="hm-steps">' +
+      '<li><span class="hm-step-num">1</span><div><b>Set your channel look:</b> Open <a href="#/brand" style="color:var(--accent)">Brand Kit</a>, enter your name &amp; pick an accent colour.</div></li>' +
+      '<li><span class="hm-step-num">2</span><div><b>Test offline first:</b> Click <b>Try Demo Mode</b> above to see fake chat, gifts &amp; soundboard pads in <a href="#/live" style="color:var(--accent)">Live Panel</a>. Stop it anytime with <b>■ Stop Demo Mode</b> in the sidebar.</div></li>' +
+      '<li><span class="hm-step-num">3</span><div><b>Connect a real stream:</b> In <a href="#/live" style="color:var(--accent)">Live Panel</a>, type any live TikTok <code>@handle</code> and click <b>Connect TikTok LIVE</b>. Click <b>■ Disconnect</b> anytime to leave.</div></li>' +
+      '<li><span class="hm-step-num">4</span><div><b>Try OBS overlays &amp; games:</b> Open <a href="#/games" style="color:var(--accent)">Games</a> to spin the wheel or copy an OBS Browser Source link.</div></li>' +
+      '<li><span class="hm-step-num">5</span><div><b>Quit cleanly:</b> Click <b>⏻ Quit SHOWDECK</b> in the bottom-right bar (or <b>Quit SHOWDECK</b> from the Mac Dock / menu bar).</div></li>' +
+      '</ol>';
 
     const checkCard = document.createElement('div');
     checkCard.className = 'hm-card';
@@ -270,14 +383,15 @@ registerTool('home', {
     checkList.className = 'hm-check-list';
     checkCard.appendChild(checkList);
 
-    const sessCard = document.createElement('div');
-    sessCard.className = 'hm-card';
-    sessCard.innerHTML = '<div class="hm-sec">RECENT SESSION LOGS</div>';
+    const sessSec = document.createElement('div');
+    sessSec.className = 'hm-sec';
+    sessSec.style.marginTop = '14px';
+    sessSec.textContent = 'RECENT SESSION LOGS';
     const sessBox = document.createElement('div');
     sessBox.className = 'hm-sess-list';
-    sessCard.appendChild(sessBox);
+    checkCard.append(sessSec, sessBox);
 
-    topGrid.append(checkCard, sessCard);
+    topGrid.append(guideCard, checkCard);
     root.appendChild(topGrid);
 
     // Tool cards grid
@@ -347,6 +461,31 @@ registerTool('home', {
       const srcOk = s.meta.mode === 'tiktok' || s.meta.mode === 'mock';
       const obsOk = s.obs.state === 'connected';
       const rulesOk = s.rules.length > 0;
+
+      // Update state-aware banner & hero button
+      if (s.meta.mode === 'mock') {
+        activeBanner.style.display = 'flex';
+        activeBanner.className = 'hm-active-banner demo';
+        activeInfo.innerHTML =
+          '<strong>● Demo Mode is running</strong>' +
+          '<span>Playing simulated fake chat &amp; gifts so you can test safely offline.</span>';
+        activeStopBtn.textContent = '■ Stop Demo Mode';
+        primaryBtn.className = 'hm-btn danger';
+        primaryBtn.textContent = '■ Stop Demo Mode';
+      } else if (s.meta.mode === 'tiktok' && s.meta.handle) {
+        activeBanner.style.display = 'flex';
+        activeBanner.className = 'hm-active-banner';
+        activeInfo.innerHTML =
+          `<strong>● Connected to @${s.meta.handle} (TikTok LIVE)</strong>` +
+          '<span>Receiving live chat, likes &amp; gifts. Disconnect anytime to switch streams.</span>';
+        activeStopBtn.textContent = '■ Disconnect @' + s.meta.handle;
+        primaryBtn.className = 'hm-btn danger';
+        primaryBtn.textContent = '■ Disconnect @' + s.meta.handle;
+      } else {
+        activeBanner.style.display = 'none';
+        primaryBtn.className = 'hm-btn primary';
+        primaryBtn.textContent = '▶ Try Demo Mode';
+      }
 
       const items = [
         [brandOk, brandOk ? 'Brand set: ' + b.name : 'Set up your Brand Kit (name, accent & handles)', '#/brand', brandOk ? 'Edit' : 'Setup'],
@@ -418,7 +557,11 @@ registerTool('home', {
 
 window.addEventListener('hashchange', render);
 if (document.readyState === 'complete') {
+  wireGlobalShellControls();
   render();
 } else {
-  window.addEventListener('load', render);
+  window.addEventListener('load', () => {
+    wireGlobalShellControls();
+    render();
+  });
 }
