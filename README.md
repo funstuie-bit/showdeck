@@ -93,7 +93,7 @@ node --test bridge/tests/
     </td>
     <td width="50%">
       <img src="docs/screenshots/analytics-loyalty.png" alt="Stream Analytics & Viewer Loyalty Dashboard"><br>
-      <sub><strong>Stream Analytics &amp; Viewer Loyalty</strong> — multi-session charts, platform mix, best hours, persistent viewer ranks &amp; <code>!redeem</code> rewards</sub>
+      <sub><strong>Stream Analytics &amp; Viewer Loyalty</strong> — multi-session charts, platform mix, best hours, live viewer ranks with in-place point updates &amp; <code>!redeem</code> rewards</sub>
     </td>
   </tr>
   <tr>
