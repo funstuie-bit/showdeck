@@ -65,6 +65,8 @@ node --test bridge/tests/
 * Automated cross-platform releases: push a `v*` tag (`.github/workflows/release.yml`)
 * Homebrew Cask & Apple Developer signing guide: [docs/INSTALL-AND-SIGNING.md](docs/INSTALL-AND-SIGNING.md)
 
+**Benchmark polls and giveaways** with `node scripts/bench-engagement.mjs`. It measures 200 new entries and their JSON snapshots with up to 100,000 existing participants. Polls update counts as votes change. The giveaway preview shows the first 50 entrants and the draw includes everyone.
+
 </details>
 
 ---
