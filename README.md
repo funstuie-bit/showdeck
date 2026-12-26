@@ -44,6 +44,8 @@ Or pass flags directly (CLI flags override `showdeck.conf`):
 node bridge/src/index.js --handle yourhandle --youtube @yourhandle --twitch yourtwitch --kick yourkick --key <eulerstream-key> --obs 127.0.0.1:4455
 ```
 
+Live polls, giveaways, featured messages and producer cues update in memory. Settings changes still save immediately to `showdeck-state.json`. Run `node scripts/bench-state.mjs` to measure settings writes during 1,000 simulated votes.
+
 **Push external chat/events locally (YouTube, custom bots, browser extensions):**
 ```sh
 curl -X POST http://127.0.0.1:7777/api/ingest \
