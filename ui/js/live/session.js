@@ -184,7 +184,7 @@ function postState(partial) {
   if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
   fetch('/state', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
     body: JSON.stringify(partial),
   }).catch(() => {});
 }
@@ -1044,7 +1044,7 @@ export async function importSettingsBackup(rawText) {
     if (location.protocol === 'http:' || location.protocol === 'https:') {
       await fetch('/state', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
         body: JSON.stringify(statePatch),
       }).catch(() => {});
     }

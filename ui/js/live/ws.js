@@ -62,7 +62,7 @@ function connect() {
 
   let ws;
   try {
-    ws = new WebSocket(liveUrl());
+    ws = new WebSocket(liveUrl() + '?brand=on-change');
   } catch {
     setStatus(listeners > 0 ? 'retrying' : 'offline');
     scheduleRetry();

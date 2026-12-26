@@ -365,7 +365,15 @@ export async function start({
         return sendText(res, 400, 'bad request');
       }
       const next = store.patch(body);
-      broadcast({ type: 'state', state: next, ts: Date.now() });
+      const frame = { type: 'state', state: next, ts: Date.now() };
+      // All clients receive a full snapshot on connection and on every brand
+      // edit. On other writes the studio already has the current logo.
+      const compact = 'brand' in body ? null : { ...frame, state: { ...next, brand: undefined } };
+      broadcast(frame, compact);
+      if (req.headers.prefer === 'return=minimal') {
+        res.writeHead(204, { 'Preference-Applied': 'return=minimal' });
+        return res.end();
+      }
       return sendJson(res, 200, next);
     }
     return sendText(res, 405, 'method not allowed');
@@ -744,9 +752,12 @@ export async function start({
     verifyClient(info, cb) { cb(originAllowed(info.req), 403, 'forbidden origin'); },
   });
   const clients = new Set();
+  const compactClients = new WeakSet();
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     clients.add(ws);
+    const query = new URLSearchParams(req.url.split('?')[1]);
+    if (query.get('brand') === 'on-change') compactClients.add(ws);
     // Immediately hydrate every newly connected client (including OBS browser
     // sources) with the latest synced state.
     ws.send(JSON.stringify({ type: 'state', state: store.get(), ts: Date.now() }));
@@ -766,12 +777,15 @@ export async function start({
     if (typeof onClient === 'function') onClient(ws);
   });
 
-  function broadcast(obj) {
-    const line = typeof obj === 'string' ? obj : JSON.stringify(obj);
+  function broadcast(obj, compact = null) {
+    // Serialise each format only if a connected client needs it.
+    let line = typeof obj === 'string' ? obj : undefined;
+    let compactLine;
     let sent = 0;
     for (const ws of clients) {
       if (ws.readyState === ws.OPEN) {
-        ws.send(line);
+        if (compact && compactClients.has(ws)) ws.send(compactLine ??= JSON.stringify(compact));
+        else ws.send(line ??= JSON.stringify(obj));
         sent++;
       }
     }

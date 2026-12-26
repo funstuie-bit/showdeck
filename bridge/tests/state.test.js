@@ -1,5 +1,6 @@
 // Bridge state store + live HTTP/WS sync + custom sounds & sessions API tests.
 import { test } from 'node:test';
+import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -198,4 +199,56 @@ test('server integration: /state WS sync, /featured DELETE, /api/sounds, /api/se
     srv.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('compact sync omits unchanged branding and rehydrates after a dropped socket', { timeout: 5000 }, async (t) => {
+  const srv = await start({ uiDir: '.', port: 0 });
+  t.after(() => srv.close());
+  const base = 'http://127.0.0.1:' + srv.server.address().port;
+  const connect = (query) => new WebSocket(base.replace('http:', 'ws:') + '/events' + query);
+  const receive = async (ws) => {
+    const [data] = await once(ws, 'message');
+    return JSON.parse(data);
+  };
+  const post = (patch, headers = {}) => fetch(base + '/state', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(patch),
+  });
+  const logo = 'data:image/png;base64,' + 'A'.repeat(240000);
+  await (await post({ brand: { name: 'Studio', logo } })).json();
+  const compact = connect('?brand=on-change');
+  assert.equal((await receive(compact)).state.brand.logo, logo);
+  const legacy = connect('');
+  assert.equal((await receive(legacy)).state.brand.logo, logo);
+
+  const [small, full, response] = await Promise.all([
+    receive(compact), receive(legacy),
+    post({ goal: { target: 4321 }, producerCue: { text: 'Stand by' } }, { Prefer: 'return=minimal' }),
+  ]);
+  assert.equal(response.status, 204);
+  assert.equal(await response.text(), '');
+  assert.equal(full.state.brand.logo, logo);
+  const { brand, ...rest } = full.state;
+  assert.deepEqual(small.state, rest);
+  assert.equal(small.state.goals.diamonds, 4321);
+  assert.equal(small.state.producerCue.text, 'Stand by');
+  const fullBytes = Buffer.byteLength(JSON.stringify(full));
+  const compactBytes = Buffer.byteLength(JSON.stringify(small));
+  t.diagnostic(`Goal and cue with a 240 kB logo: ${fullBytes} B legacy, ${compactBytes} B compact`);
+  assert.ok(compactBytes < fullBytes / 10);
+
+  const [change, res] = await Promise.all([
+    receive(compact), post({ brand: { name: 'Other' }, producerCue: null }),
+  ]);
+  assert.equal(res.status, 200);
+  assert.deepEqual(change.state, await res.json());
+  assert.equal(change.state.brand.logo, null);
+  assert.equal(change.state.producerCue, null);
+
+  compact.terminate();
+  await (await post({ brand: { name: 'Back', logo }, goals: { diamonds: 8123 } })).json();
+  const restored = await receive(connect('?brand=on-change'));
+  assert.equal(restored.state.brand.logo, logo);
+  assert.equal(restored.state.goal.target, 8123);
 });
