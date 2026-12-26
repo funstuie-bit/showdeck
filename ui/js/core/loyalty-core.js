@@ -119,6 +119,38 @@ export function makeLoyaltyEngine(initial = {}) {
     }
   }
 
+  // Cache the first 100 rows of a stable full sort, by reference. The
+  // bridge requests 50 or 100 and always decorates them with current ranks.
+  const capacity = 100;
+  const compare = (a, b) =>
+    b.points - a.points || b.diamonds - a.diamonds || a.user.localeCompare(b.user);
+  let leaders = null;
+
+  function updateLeaders(v, delta = 0) {
+    if (!leaders) return;
+    const old = leaders.indexOf(v);
+    if (delta < 0) {
+      // Only a demoted leader can bring an unknown replacement into the list.
+      if (old !== -1) leaders = null;
+      return;
+    }
+    if (old !== -1) leaders.splice(old, 1);
+    const i = leaders.findIndex(other => compare(v, other) <= 0);
+    if (i !== -1 && compare(v, leaders[i]) === 0) {
+      // Different names can collate equally. Let Map order break the tie.
+      leaders = null;
+      return;
+    }
+    if (i !== -1) leaders.splice(i, 0, v);
+    else if (leaders.length < capacity) leaders.push(v);
+    if (leaders.length > capacity) leaders.pop();
+  }
+
+  function changePoints(v, delta) {
+    v.points = Math.max(0, v.points + delta);
+    updateLeaders(v, delta);
+  }
+
   function getOrCreate(user, platform = 'tiktok', now = Date.now()) {
     const clean = String(user || '').trim().slice(0, 80);
     if (!clean) return null;
@@ -127,6 +159,7 @@ export function makeLoyaltyEngine(initial = {}) {
     if (!v) {
       v = { user: clean, platform: String(platform || 'tiktok'), points: 0, messages: 0, gifts: 0, diamonds: 0, lastCommentTs: 0, lastSeenTs: now };
       viewers.set(key, v);
+      updateLeaders(v);
     } else {
       v.lastSeenTs = now;
       if (platform) v.platform = String(platform);
@@ -179,31 +212,25 @@ export function makeLoyaltyEngine(initial = {}) {
       const cdMs = config.commentCooldownSec * 1000;
       if (!v.lastCommentTs || now - v.lastCommentTs >= cdMs) {
         v.lastCommentTs = now;
-        v.points += config.pointsPerComment;
         res.earned = config.pointsPerComment;
       }
     } else if (ev.type === 'like') {
       const pts = (Number(ev.count) || 0) * config.pointsPerLike;
-      if (pts > 0) {
-        v.points += pts;
-        res.earned = pts;
-      }
+      if (pts > 0) res.earned = pts;
     } else if (ev.type === 'follow') {
-      v.points += config.pointsPerFollow;
       res.earned = config.pointsPerFollow;
     } else if (ev.type === 'subscribe') {
       const mult = Math.max(1, Number(ev.count) || 1);
-      v.points += config.pointsPerSub * mult;
       res.earned = config.pointsPerSub * mult;
     } else if (ev.type === 'gift') {
       const d = Math.max(0, Number(ev.diamonds) || 0);
       v.gifts += 1;
       v.diamonds += d;
-      const pts = d * config.pointsPerDiamond;
-      v.points += pts;
-      res.earned = pts;
+      res.earned = d * config.pointsPerDiamond;
     }
 
+    // A zero-point gift still changes the diamond tie-breaker.
+    if (res.earned > 0 || ev.type === 'gift') changePoints(v, res.earned);
     const nextRank = rankForPoints(Math.floor(v.points), config.ranks);
     if (nextRank.minPoints > prevRank.minPoints) {
       res.rankUp = { user: v.user, platform: v.platform, rank: nextRank.name, color: nextRank.color, points: Math.floor(v.points) };
@@ -214,7 +241,7 @@ export function makeLoyaltyEngine(initial = {}) {
   function adjustPoints(user, delta, platform = 'tiktok', now = Date.now()) {
     const v = getOrCreate(user, platform, now);
     if (!v) return null;
-    v.points = Math.max(0, v.points + (Number(delta) || 0));
+    changePoints(v, Number(delta) || 0);
     return decorate(v);
   }
 
@@ -229,7 +256,7 @@ export function makeLoyaltyEngine(initial = {}) {
     if (!v || Math.floor(v.points) < reward.cost) {
       return { ok: false, error: 'Not enough points', needed: reward.cost, have: v ? Math.floor(v.points) : 0 };
     }
-    v.points = Math.max(0, v.points - reward.cost);
+    changePoints(v, -reward.cost);
     const alertText = reward.alertText
       .replace(/\{user\}/gi, v.user)
       .replace(/\{reward\}/gi, reward.name)
@@ -256,10 +283,13 @@ export function makeLoyaltyEngine(initial = {}) {
   }
 
   function topViewers(limit = 50) {
-    return Array.from(viewers.values())
-      .sort((a, b) => b.points - a.points || b.diamonds - a.diamonds || a.user.localeCompare(b.user))
-      .slice(0, Math.max(1, limit))
-      .map(decorate);
+    const count = Math.max(1, limit);
+    if (!leaders || count > capacity) {
+      const sorted = Array.from(viewers.values()).sort(compare);
+      leaders = sorted.slice(0, capacity);
+      return sorted.slice(0, count).map(decorate);
+    }
+    return leaders.slice(0, count).map(decorate);
   }
 
   function snapshot(limit = 50) {
@@ -281,6 +311,7 @@ export function makeLoyaltyEngine(initial = {}) {
 
   function resetViewers() {
     viewers.clear();
+    leaders = null;
     redemptions.length = 0;
   }
 
