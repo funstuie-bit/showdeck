@@ -502,6 +502,9 @@ registerTool('analytics', {
       sessWrap.appendChild(tbl);
     }
 
+    let rewardsKey;
+    let viewerRows;
+
     function renderLoyalty() {
       const loy = s.loyalty || { config: null, topViewers: [], recentRedemptions: [] };
       const cfg = loy.config;
@@ -510,7 +513,11 @@ registerTool('analytics', {
         if (document.activeElement !== rFollow) rFollow.value = String(cfg.pointsPerFollow ?? 50);
         if (document.activeElement !== rSub) rSub.value = String(cfg.pointsPerSub ?? 250);
         if (document.activeElement !== rDiam) rDiam.value = String(cfg.pointsPerDiamond ?? 2);
+      }
 
+      // Include hidden fields (e.g. alertText) used when removing a reward.
+      const key = cfg && JSON.stringify(cfg.rewards || []);
+      if (cfg && key !== rewardsKey) {
         rewardsList.replaceChildren();
         const tbl = document.createElement('table');
         tbl.className = 'an-table';
@@ -540,11 +547,27 @@ registerTool('analytics', {
         });
         tbl.appendChild(tb);
         rewardsList.appendChild(tbl);
+        rewardsKey = key;
       }
 
-      // Leaderboard table
+      renderLeaderboard((loy.topViewers || []).slice(0, 15));
+
+      const recs = loy.recentRedemptions || [];
+      const text = recs.length
+        ? 'Recent redemptions: ' + recs.slice(0, 4).map((r) => `${r.user} → ${r.rewardName}`).join(' · ')
+        : 'Viewers type !points or !redeem <cmd> in chat on any connected platform.';
+      if (redemptionsEl.textContent !== text) redemptionsEl.textContent = text;
+    }
+
+    function renderLeaderboard(viewers) {
+      // The adjustment buttons capture user and platform. Rebuild when either changes.
+      if (viewerRows && viewerRows.length === viewers.length &&
+          viewerRows.every((r, i) => r.user === viewers[i].user && r.platform === viewers[i].platform)) {
+        viewerRows.forEach((row, i) => updateViewer(row, viewers[i]));
+        return;
+      }
+      viewerRows = [];
       lbTableWrap.replaceChildren();
-      const viewers = loy.topViewers || [];
       if (viewers.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'an-muted';
@@ -555,21 +578,20 @@ registerTool('analytics', {
         tbl.className = 'an-table';
         tbl.innerHTML = '<thead><tr><th>Viewer</th><th>Rank</th><th>Points</th><th>💎</th><th>Adjust</th></tr></thead>';
         const tb = document.createElement('tbody');
-        for (const v of viewers.slice(0, 15)) {
+        for (const v of viewers) {
           const tr = document.createElement('tr');
           const tdU = document.createElement('td');
           tdU.textContent = v.user;
           const tdR = document.createElement('td');
           const pill = document.createElement('span');
           pill.className = 'an-rank-pill';
-          pill.style.color = v.rankColor || '#38bdf8';
-          pill.textContent = v.rank;
           tdR.appendChild(pill);
           const tdP = document.createElement('td');
           tdP.style.fontFamily = 'var(--font-mono)';
-          tdP.textContent = v.points.toLocaleString();
           const tdD = document.createElement('td');
-          tdD.textContent = v.diamonds.toLocaleString();
+          const row = { user: v.user, platform: v.platform, pill, tdP, tdD };
+          updateViewer(row, v);
+          viewerRows.push(row);
           const tdA = document.createElement('td');
           const plus = document.createElement('button');
           plus.type = 'button';
@@ -589,14 +611,15 @@ registerTool('analytics', {
         tbl.appendChild(tb);
         lbTableWrap.appendChild(tbl);
       }
+    }
 
-      // Recent redemptions
-      const recs = loy.recentRedemptions || [];
-      if (recs.length > 0) {
-        redemptionsEl.textContent = 'Recent redemptions: ' + recs.slice(0, 4).map((r) => `${r.user} → ${r.rewardName}`).join(' · ');
-      } else {
-        redemptionsEl.textContent = 'Viewers type !points or !redeem <cmd> in chat on any connected platform.';
-      }
+    function updateViewer(row, v) {
+      const prev = row.previous;
+      if (!prev || prev.rankColor !== v.rankColor) row.pill.style.color = v.rankColor || '#38bdf8';
+      if (!prev || prev.rank !== v.rank) row.pill.textContent = v.rank;
+      if (!prev || prev.points !== v.points) row.tdP.textContent = v.points.toLocaleString();
+      if (!prev || prev.diamonds !== v.diamonds) row.tdD.textContent = v.diamonds.toLocaleString();
+      row.previous = v;
     }
 
     async function loadAll() {
