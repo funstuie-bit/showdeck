@@ -116,6 +116,10 @@ node --test bridge/tests/
 
 ---
 
+## Thumbnail wall keying
+
+The plain-wall keyer now fills connected rows of pixels to reduce memory use and speed up tolerance adjustments on large photos.
+
 ## Security & Honest Limits
 
 * **Loopback-only by construction:** The bridge hard-refuses to bind anything except `127.0.0.1`, enforces loopback `Origin` + `X-Requested-With` on control routes, validates custom audio/media extensions, and keeps all file serving path-traversal safe.

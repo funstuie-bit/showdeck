@@ -154,6 +154,60 @@ test('wall flood keys a blob that touches a corner (the corner seeds its color)'
   assert.equal(A(out, 7, 7), 0);
 });
 
+// Independent reference for small pictures. Each corner visits individual
+// pixels, recording the nearest rejected seed distance along its boundary.
+function referenceWall({ width: w, height: h, data }, tolerance) {
+  const n = w * h;
+  const distance = new Array(n).fill(Infinity);
+  for (const corner of [0, w - 1, n - w, n - 1]) {
+    const reached = new Set([corner]);
+    for (const i of reached) {
+      distance[i] = 0;
+      const x = i % w;
+      for (const j of [x ? i - 1 : -1, x + 1 < w ? i + 1 : -1, i - w, i + w]) {
+        if (j < 0 || j >= n || reached.has(j)) continue;
+        const d = Math.hypot(...[0, 1, 2].map(k => data[4 * j + k] - data[4 * corner + k]));
+        if (d < tolerance) reached.add(j);
+        else distance[j] = Math.min(distance[j], d);
+      }
+    }
+  }
+  const expected = data.slice();
+  distance.forEach((d, i) => {
+    if (d < Infinity) expected[i * 4 + 3] = ramp(d, tolerance, 2 * tolerance);
+  });
+  return expected;
+}
+
+test('wall flood matches individual-pixel traversal across runs, corners and feather edges', () => {
+  let state = 123;
+  const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) >>> 24;
+  for (let sample = 0; sample < 300; sample++) {
+    const width = 1 + random() % 13, height = 1 + random() % 11;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let i = 0; i < data.length; i++) {
+      // A small palette creates shared corner RGBs, overlaps, holes,
+      // diagonal-only contacts and distances exactly on the tolerance.
+      data[i] = i % 4 === 3 ? random() : random() % 3 * 10;
+    }
+    const img = { width, height, data };
+    const tolerance = [10, 15, 20, 30, Math.sqrt(200), 18.5][sample % 6];
+    const expected = referenceWall(img, tolerance);
+    assert.deepEqual(floodFromCorners(img, tolerance).data, expected, 'sample ' + sample);
+  }
+});
+
+test('wall flood handles disconnected identical seeds and preserves untouched alpha', () => {
+  const img = solid(9, 1, RED, 67);
+  stamp(img, 1, 0, 2, 1, BLUE);
+  stamp(img, 6, 0, 2, 1, BLUE);
+  const out = floodFromCorners(img, 40);
+  assert.deepEqual(out.data.filter((_, i) => i % 4 === 3),
+    new Uint8ClampedArray([0, 255, 67, 67, 67, 67, 67, 255, 0]));
+  for (const t of [0, -1, NaN]) assert.deepEqual(floodFromCorners(img, t), img);
+  assert.deepEqual(floodFromCorners(solid(0, 0, RED), 40), solid(0, 0, RED));
+});
+
 // ---- composite -----------------------------------------------------------
 
 test('composite: half-alpha blue over opaque red is exact source-over', () => {
