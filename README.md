@@ -28,6 +28,8 @@
 
 SHOWDECK opens in **Standby**. The Launchpad checklist stays in place as chat messages arrive. Follow the built-in 5-minute walkthrough on the Launchpad (or [docs/TESTING-GUIDE.md](docs/TESTING-GUIDE.md)) to try **Demo Mode**, connect your **TikTok** `@handle`, **YouTube Live**, **Twitch**, **Kick**, or **OBS WebSocket**, or quit anytime from the **⏻ Quit SHOWDECK** button in the bottom-right bar. Want **Instagram Live, Facebook Live, or Rumble** chat too? Load the bundled [extension/](extension/README.md) folder in Chrome or Brave in 3 clicks.
 
+Creator Monitor keeps the current chat rows and scroll position when polls or goals update. Changing the highlight rules or channel colours still refreshes the chat.
+
 <details>
 <summary><strong>Developers: Run from source, CLI flags, local ingest API, Homebrew &amp; packaging</strong></summary>
 
