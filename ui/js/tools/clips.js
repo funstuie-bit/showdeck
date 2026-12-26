@@ -317,6 +317,31 @@ function buildClips(panel) {
     setStatus('recording loaded: ' + formatTC(0) + ' to ' + formatTC(state.duration));
   });
 
+  // Loading a log replaces the events array. Scrubbing, resizing and scoring
+  // moments change the drawing, but only timing or a new log changes the bins.
+  let cachedBins;
+  function spikeBins(totalDur, offset) {
+    const { events, baseTs } = state;
+    if (cachedBins && cachedBins.events === events && cachedBins.baseTs === baseTs &&
+        cachedBins.totalDur === totalDur && cachedBins.offset === offset) return cachedBins;
+
+    const bins = 96;
+    const scores = new Array(bins).fill(0);
+    for (const ev of events) {
+      const t = (ev.ts - baseTs) / 1000 - offset;
+      if (t < 0 || t > totalDur) continue;
+      const b = Math.min(bins - 1, Math.floor((t / totalDur) * bins));
+      let weight = 1;
+      if (ev.type === 'gift') weight = 6 + Math.min(40, (Number(ev.diamonds) || 0) * 0.5);
+      else if (ev.type === 'comment') weight = 3;
+      else if (ev.type === 'follow' || ev.type === 'share') weight = 4;
+      scores[b] += weight;
+    }
+    const maxS = Math.max(1, ...scores);
+    cachedBins = { events, baseTs, totalDur, offset, scores, maxS };
+    return cachedBins;
+  }
+
   function drawSpikes() {
     const w = Math.max(300, spikesWrap.clientWidth || 640);
     const h = 42;
@@ -329,27 +354,18 @@ function buildClips(panel) {
 
     const hasEvents = state.events.length > 0 && state.baseTs != null;
     spikesHint.style.display = hasEvents ? 'none' : '';
-    if (!hasEvents) return;
+    if (!hasEvents) {
+      cachedBins = null;
+      return;
+    }
 
     const lastTs = state.events[state.events.length - 1].ts;
     const sessDur = Math.max(1, (lastTs - state.baseTs) / 1000);
     const totalDur = state.duration > 0 ? state.duration : sessDur;
     const offset = state.offset != null ? state.offset : 0;
 
-    // Bin events into 96 visual bars
-    const bins = 96;
-    const scores = new Array(bins).fill(0);
-    for (const ev of state.events) {
-      const t = (ev.ts - state.baseTs) / 1000 - offset;
-      if (t < 0 || t > totalDur) continue;
-      const b = Math.min(bins - 1, Math.floor((t / totalDur) * bins));
-      let weight = 1;
-      if (ev.type === 'gift') weight = 6 + Math.min(40, (Number(ev.diamonds) || 0) * 0.5);
-      else if (ev.type === 'comment') weight = 3;
-      else if (ev.type === 'follow' || ev.type === 'share') weight = 4;
-      scores[b] += weight;
-    }
-    const maxS = Math.max(1, ...scores);
+    const { scores, maxS } = spikeBins(totalDur, offset);
+    const bins = scores.length;
     const barW = w / bins;
     for (let i = 0; i < bins; i++) {
       if (scores[i] <= 0) continue;
