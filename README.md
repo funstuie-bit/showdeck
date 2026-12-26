@@ -104,6 +104,8 @@ node --test bridge/tests/
 
 ## What's Inside
 
+The Overlay, Scene and Thumbnail editors move and resize the selected layer in place, so dragging stays responsive even in scenes with many layers.
+
 | Tool | What it does |
 | :--- | :--- |
 | **Launchpad** | Pre-stream checklist (Brand, Source, OBS, Rules), one-click Mock Mode, and recent session logs. |
