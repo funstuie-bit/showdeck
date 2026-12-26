@@ -49,10 +49,12 @@ curl -X POST http://127.0.0.1:7777/api/ingest \
   -d '{"platform":"youtube","type":"comment","user":"sam","text":"hello from youtube!"}'
 ```
 
-**Run tests (172 unit & integration tests):**
+**Run unit & integration tests:**
 ```sh
 node --test bridge/tests/
 ```
+
+**Benchmark live loyalty updates** with `node scripts/bench-loyalty.mjs` (Node 24+). This starts an isolated bridge with 1,000 to 100,000 synthetic viewers, measures status and like requests, and checks that every like delivers a leaderboard update. The bridge keeps up to 100 leaders in memory and rebuilds the list after a redemption or points deduction.
 
 **Build installers / Homebrew / Apple notarisation:**
 * Local macOS `.dmg`: `sh scripts/package.sh 0.10.0`
