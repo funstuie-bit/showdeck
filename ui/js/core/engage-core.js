@@ -48,6 +48,7 @@ export function makePoll({ question = '', options = [] } = {}) {
     .map((o) => String(o || '').trim())
     .filter(Boolean)
     .slice(0, 6);
+  const counts = new Array(cleanOpts.length).fill(0);
   const votesByUser = new Map(); // userLower -> optionIndex
   let active = cleanOpts.length >= 2;
 
@@ -67,15 +68,15 @@ export function makePoll({ question = '', options = [] } = {}) {
       idx = cleanOpts.findIndex((o) => o.toLowerCase() === arg.toLowerCase());
     }
     if (idx === -1) return false;
+    const previous = votesByUser.get(user);
+    if (previous === idx) return true;
+    if (previous !== undefined) counts[previous]--;
+    counts[idx]++;
     votesByUser.set(user, idx);
     return true;
   }
 
   function snapshot() {
-    const counts = new Array(cleanOpts.length).fill(0);
-    for (const idx of votesByUser.values()) {
-      if (idx >= 0 && idx < counts.length) counts[idx] += 1;
-    }
     const total = votesByUser.size;
     return {
       active,
@@ -150,12 +151,18 @@ export function makeGiveaway({ keyword = '!enter', gifterWeight = 2 } = {}) {
   }
 
   function snapshot() {
+    // Only the preview is capped. Winner selection uses the entire map.
+    const preview = [];
+    for (const entrant of entrants.values()) {
+      preview.push(entrant.user);
+      if (preview.length === 50) break;
+    }
     return {
       active,
       keyword: kw,
       gifterWeight: weightBonus,
       entrantsCount: entrants.size,
-      entrants: Array.from(entrants.values()).slice(0, 50).map((e) => e.user),
+      entrants: preview,
       winner: lastWinner,
     };
   }

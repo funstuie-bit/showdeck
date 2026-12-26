@@ -240,3 +240,56 @@ test('server integration: /api/media upload/serve/delete, /api/ingest WS broadca
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('poll snapshots match a full recount after repeated votes, switches and invalid input', () => {
+  const labels = ['One', 'Two', 'Three', 'Four', 'Five', 'Six'];
+  const poll = makePoll({ question: ' Vote? ', options: [...labels, 'Seven'] });
+  const votes = new Map();
+  for (let i = 0; i < 600; i++) {
+    const user = 'User' + (i % 83);
+    const choice = (i * 7) % 8;
+    const arg = i % 3 ? choice + 1 : labels[choice] || 'invalid';
+    const valid = choice < labels.length;
+    const ev = { type: 'comment', user: i % 2 ? user : user.toUpperCase(), text: '!vote ' + arg };
+    assert.equal(poll.onComment(ev), valid);
+    assert.equal(poll.onComment(ev), valid);
+    if (valid) votes.set(user, choice);
+    const counts = labels.map(() => 0);
+    for (const index of votes.values()) counts[index]++;
+    const actual = poll.snapshot();
+    assert.deepEqual(actual, {
+      active: true, question: 'Vote?', total: votes.size,
+      options: labels.map((label, j) => ({
+        label, votes: counts[j], pct: Math.round(100 * (counts[j] / votes.size)),
+      })),
+    });
+    actual.options[0].votes = -1;
+  }
+  const final = poll.stop();
+  assert.equal(poll.onComment({ type: 'comment', user: 'Late', text: '!vote 1' }), false);
+  assert.deepEqual(poll.snapshot(), final);
+});
+
+test('giveaway previews retain the first 50 distinct names while later gifters can win', () => {
+  const giveaway = makeGiveaway({ gifterWeight: 10 });
+  const names = [];
+  for (let i = 0; i < 51; i++) {
+    const user = 'Name' + i;
+    const ev = { type: 'comment', user, text: '!enter', platform: 'twitch' };
+    assert.equal(giveaway.onEvent(ev), true);
+    assert.equal(giveaway.onEvent({ ...ev, user: user.toLowerCase() }), false);
+    names.push(user);
+    const snapshot = giveaway.snapshot();
+    assert.equal(snapshot.entrantsCount, names.length);
+    assert.deepEqual(snapshot.entrants, names.slice(0, 50));
+    snapshot.entrants.pop();
+  }
+  giveaway.onEvent({ type: 'gift', user: 'name50' });
+  assert.equal(giveaway.pickWinner(() => 0.9).user, 'Name50');
+  assert.deepEqual(giveaway.snapshot().entrants, names.slice(0, 50));
+  assert.deepEqual(giveaway.clear().entrants, []);
+  assert.equal(giveaway.pickWinner(), null);
+  giveaway.onEvent({ type: 'comment', user: 'new', text: '!enter' });
+  assert.deepEqual(giveaway.stop().entrants, ['new']);
+  assert.equal(giveaway.onEvent({ type: 'comment', user: 'later', text: '!enter' }), false);
+});
