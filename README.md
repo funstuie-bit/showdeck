@@ -89,7 +89,7 @@ node --test bridge/tests/
   <tr>
     <td width="50%">
       <img src="docs/screenshots/clips-spikes.png" alt="Clips Hype-Spike Waveform"><br>
-      <sub><strong>Clips Planner</strong> — clickable hype-spike waveform &amp; plain-text ffmpeg cut scripts</sub>
+      <sub><strong>Clips Planner</strong> — clickable hype-spike waveform with faster scrubbing through long sessions &amp; plain-text ffmpeg cut scripts</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/overlay-vertical-tiktok.png" alt="9:16 Vertical TikTok OBS Overlay" width="240"><br>
@@ -111,7 +111,7 @@ node --test bridge/tests/
 | **Creator Monitor** | Dedicated second-screen pop-out window (`#/monitor`, `⌘M` on Mac) facing the live creator — native **Always-on-Top (`📌 Pin`)** & **Compact** mode for single-screen floating, huge scalable chat (no `liked x1` noise) with auto-highlights (questions `?`, mentions, big gifts, coin drops), live chat search, keyboard shortcuts (`/` search, `J` jump to latest, `Esc` dismiss, `P` pin, `C` compact), live viewers + stream clock + PK Battle bar, gifts/followers thank-you rail, spotlighted viewer comment, and private **Producer Cues** that never appear on OBS. |
 | **Games & Timers** | Transparent 1920×1080 or 1080×1920 (`?layout=vertical`) OBS browser sources for **Spin Wheel** (`?game=wheel`), **Subathon Timer** (`?game=timer` — auto-adds time on follows/subs/diamonds), **Like Race** (`?game=likerace`), and 60fps **2D-physics Gift Drop** (`?game=giftdrop`). |
 | **Analytics & Loyalty** | Lifetime multi-session stream charts (diamonds, chat trend, platform mix, best hours to stream, clickable session links to Clips) plus persistent local **Viewer Points, Ranks & `!redeem` Rewards** (auto-triggers OBS alerts or Spin Wheel). |
-| **Clips, Post & Calendar** | Visual hype-spike waveform with faster scrubbing through large session logs, `ffmpeg` cut scripts, multi-platform character/ad-safety post checker, and drag-and-drop weekly calendar with `.ics` export. |
+| **Clips, Post & Calendar** | Visual hype-spike waveform + `ffmpeg` cut scripts, multi-platform character/ad-safety post checker, and drag-and-drop weekly calendar with `.ics` export. |
 | **Safety** | Plain-text Mac/Linux/Windows port-audit scripts to verify SHOWDECK stays strictly loopback-only. |
 
 ---
