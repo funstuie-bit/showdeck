@@ -95,7 +95,7 @@ node --test bridge/tests/
   <tr>
     <td width="50%">
       <img src="docs/screenshots/clips-spikes.png" alt="Clips Hype-Spike Waveform"><br>
-      <sub><strong>Clips Planner</strong> — clickable hype-spike waveform &amp; plain-text ffmpeg cut scripts</sub>
+      <sub><strong>Clips Planner</strong> — clickable hype-spike waveform with faster scrubbing through long sessions &amp; plain-text ffmpeg cut scripts</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/overlay-vertical-tiktok.png" alt="9:16 Vertical TikTok OBS Overlay" width="240"><br>
