@@ -141,9 +141,12 @@ export function makeGiftDrop(opts = {}) {
       ? Math.floor(Number(o.dropQueue))
       : 12;
 
-  // user -> coins. A Map keeps first-appearance order even after updates,
-  // which is exactly the stable-tie rule the leaderboard needs.
+  // Keep first-appearance order as a tiebreaker across score updates.
   const totals = new Map();
+  const compare = (a, b) => b.coins - a.coins || a.order - b.order;
+  const capacity = 60; // Largest board shown by the OBS widget.
+  let leaders = null;
+  let finite = true;
   const pending = []; // FIFO of drop payloads for the animation zone
 
   /**
@@ -162,7 +165,25 @@ export function makeGiftDrop(opts = {}) {
     const user = typeof e.user === 'string' && e.user !== '' ? e.user : 'unknown';
     const gift = typeof e.gift === 'string' && e.gift !== '' ? e.gift : 'gift';
     const coins = Number(e.diamonds) || 0; // diamonds is already the streak total
-    totals.set(user, (totals.get(user) || 0) + coins);
+    let row = totals.get(user);
+    if (!row) {
+      row = { user, coins: 0, order: totals.size };
+      totals.set(user, row);
+    }
+    row.coins = (row.coins || 0) + coins;
+    if (!Number.isFinite(row.coins)) finite = false;
+
+    // Only this viewer can move up. A correction can promote an unseen
+    // replacement, so rebuild on the next read instead.
+    if (coins < 0 || !finite) leaders = null;
+    if (leaders) {
+      const old = leaders.indexOf(row);
+      if (old !== -1) leaders.splice(old, 1);
+      const i = leaders.findIndex(other => compare(row, other) < 0);
+      if (i !== -1) leaders.splice(i, 0, row);
+      else if (leaders.length < capacity) leaders.push(row);
+      if (leaders.length > capacity) leaders.pop();
+    }
     const drop = { user, gift, coins };
     if (pending.length >= dropQueue) pending.shift();
     pending.push(drop);
@@ -182,10 +203,11 @@ export function makeGiftDrop(opts = {}) {
         : Number.isFinite(Number(n)) && Number(n) > 0
           ? Math.floor(Number(n))
           : board;
-    const rows = [];
-    let i = 0; // appearance index — explicit tiebreak, no sort-stability reliance
-    for (const [user, coins] of totals) rows.push({ user, coins, i: i++ });
-    rows.sort((a, b) => b.coins - a.coins || a.i - b.i);
+    let rows = leaders;
+    if (!rows || size > capacity) {
+      rows = Array.from(totals.values()).sort(compare);
+      if (finite) leaders = rows.slice(0, capacity);
+    }
     return rows.slice(0, size).map(({ user, coins }) => ({ user, coins }));
   }
 

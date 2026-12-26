@@ -89,7 +89,7 @@ node --test bridge/tests/
   <tr>
     <td width="50%">
       <img src="docs/screenshots/games-giftdrop.png" alt="Spin Wheel, Subathon Timer & Stream Games"><br>
-      <sub><strong>Interactive Games &amp; Timers</strong> — weighted Spin Wheel, Subathon Timer, Like Race &amp; 2D-physics Gift Drop</sub>
+      <sub><strong>Interactive Games &amp; Timers</strong> — weighted Spin Wheel, Subathon Timer, Like Race &amp; 2D-physics Gift Drop with a faster live leaderboard</sub>
     </td>
     <td width="50%">
       <img src="docs/screenshots/analytics-loyalty.png" alt="Stream Analytics & Viewer Loyalty Dashboard"><br>

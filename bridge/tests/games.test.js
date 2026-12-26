@@ -142,3 +142,48 @@ test('drops() clears the queue: the second drain is empty', () => {
   g.onGift({ user: 'c', gift: 'rose', diamonds: 1, count: 1 });
   assert.deepEqual(g.drops().map((d) => d.user), ['c']); // fresh queue after drain
 });
+
+test('top matches a stable full sort over mixed gifts, corrections and changing board sizes', () => {
+  const game = makeGiftDrop({ board: 7 });
+  const totals = new Map();
+  const give = (user, diamonds) => {
+    game.onGift({ user, diamonds });
+    totals.set(user, (totals.get(user) || 0) + diamonds);
+  };
+  const check = n => {
+    const expected = [...totals].sort((a, b) => b[1] - a[1])
+      .slice(0, n ?? 7).map(([user, coins]) => ({ user, coins }));
+    assert.deepEqual(game.top(n), expected);
+  };
+  check();
+  for (let i = 0; i < 150; i++) give('u' + i, i % 5);
+  check(60);
+  // An earlier arrival catches up on coins, then drops below the cutoff.
+  give('u0', 4);
+  assert.equal(game.top(1)[0].user, 'u0');
+  give('u0', -8);
+  check(60);
+  for (let i = 0; i < 600; i++) {
+    give('u' + (i * 137 % 211), i % 7 === 0 ? -5 : i % 4);
+    check([1, 10, 60, 3, undefined, 59][i % 6]);
+  }
+  check(61);
+  check(500);
+  const copy = game.top();
+  copy[0].coins = -999;
+  copy.reverse();
+  check();
+});
+
+test('non-finite corrections keep original sorting and subsequent score recovery', () => {
+  const game = makeGiftDrop();
+  game.onGift({ user: 'a', diamonds: 1 });
+  game.onGift({ user: 'b', diamonds: 2 });
+  game.top();
+  game.onGift({ user: 'a', diamonds: Infinity });
+  assert.equal(game.top(1)[0].user, 'a');
+  game.onGift({ user: 'a', diamonds: -Infinity });
+  assert.ok(Number.isNaN(game.top(1)[0].coins));
+  game.onGift({ user: 'a', diamonds: 1 });
+  assert.deepEqual(game.top(), [{ user: 'b', coins: 2 }, { user: 'a', coins: 1 }]);
+});
