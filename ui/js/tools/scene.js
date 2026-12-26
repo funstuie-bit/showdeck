@@ -191,5 +191,6 @@ registerTool('scene', {
 
     exportRow.append(expTplBtn, impBtn, impIn);
     ed.centerBottomSlot.appendChild(exportRow);
+    return ed.unmount;
   },
 });

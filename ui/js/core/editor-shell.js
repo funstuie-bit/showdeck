@@ -246,12 +246,20 @@ export function mountLayerEditor(panel, opts) {
     target.addEventListener(type, fn, opt);
     bound.push([target, type, fn, opt]);
   }
-  function stillMounted() {
-    if (root.isConnected) return true;
+  let disposed = false;
+  function unmount() {
+    if (disposed) return;
+    disposed = true;
+    clearTimeout(wheelTimer);
+    ro.disconnect();
+    offBrand();
     for (const [target, type, fn, opt] of bound) target.removeEventListener(type, fn, opt);
     bound.length = 0;
     if (typeof opts.onUnmount === 'function') opts.onUnmount();
-    return false;
+  }
+  function stillMounted() {
+    if (!root.isConnected) unmount();
+    return !disposed;
   }
 
   // ---- Toolbar -----------------------------------------------------------
@@ -836,13 +844,11 @@ export function mountLayerEditor(panel, opts) {
   // ResizeObserver keeps stage scaled smoothly
   const ro = new ResizeObserver(() => {
     if (stillMounted()) fitStage();
-    else ro.disconnect();
   });
   ro.observe(stageWrap);
 
   const offBrand = busOn('brand:changed', () => {
-    if (!stillMounted()) { offBrand(); return; }
-    renderStage();
+    if (stillMounted()) renderStage();
   });
 
   commit();
@@ -851,6 +857,7 @@ export function mountLayerEditor(panel, opts) {
 
   return {
     root,
+    unmount,
     toolbarSlot,
     leftTopSlot,
     centerTopSlot,

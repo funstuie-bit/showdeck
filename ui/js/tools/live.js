@@ -2580,5 +2580,16 @@ registerTool('live', {
 
     renderAll();
     renderThenList();
+
+    return () => {
+      clearInterval(liveClockTimer);
+      window.removeEventListener('keydown', onKeyDown);
+      if (window.speechSynthesis?.onvoiceschanged === populateVoices) {
+        window.speechSynthesis.onvoiceschanged = null;
+      }
+      offStatus();
+      offSession();
+      offBrand();
+    };
   },
 });

@@ -100,6 +100,8 @@ node --test bridge/tests/
 
 ---
 
+Leaving Home, Live Panel, Creator Monitor or a layer editor now releases that view’s shortcuts, timers and subscriptions while the live session keeps running. To check memory use across repeated visits, install Playwright and Chromium and run `node scripts/bench-navigation.cjs`.
+
 ## What's Inside
 
 | Tool | What it does |
