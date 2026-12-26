@@ -104,7 +104,7 @@ node --test bridge/tests/
 
 | Tool | What it does |
 | :--- | :--- |
-| **Launchpad** | Pre-stream checklist (Brand, Source, OBS, Rules), one-click Mock Mode, and recent session logs. |
+| **Launchpad** | Pre-stream checklist (Brand, Source, OBS, Rules), one-click Mock Mode, and recent session logs. Live chat keeps running without rebuilding the checklist for each message. |
 | **Brand Kit** | Channel name, tagline, logo, accent/text colours & 6 social handles — dynamically themes the studio and syncs live to OBS. |
 | **Overlay / Scene / Thumbnail** | Shared visual editor with 20 overlay presets, scene templates, live chroma/wall keying, 7 bundled creator fonts, corner resize handles, snap guides, text outline/shadow/pill FX, and 16:9 / 9:16 PNG export. |
 | **Live Panel (Producer Desk)** | Clean 4-tab workspace (**Producer Desk**, **Engage & Moderation**, **Rules & OBS**, **Connections & OBS**) with unified multi-platform feed (**TikTok LIVE**, **YouTube Live**, **Twitch**, **Kick**, Chrome/Brave relay for **Instagram/Facebook/Rumble**), live **Viewers**, **Stream Clock**, **TikTok PK Battle** tug-of-war bar & coin drops, chat search & auto-highlights, private **Producer → Creator Cues**, one-click comment spotlight & ban, Soundboard (`1–9`), Live Polls (`!vote`), Giveaways (`!enter`), GIF/WebM/MP4 media alerts, moderation, TTS, continuous rules engine, and **1-click Settings Backup & Restore** (`.json`). |

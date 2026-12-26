@@ -487,8 +487,9 @@ function applyBridgeState(remote) {
 
 // -- public API -------------------------------------------------------------
 
+/** Return true when this call started the persistent session. */
 export function initSession() {
-  if (booted) return;
+  if (booted) return false;
   booted = true;
 
   state.goalTarget = readGoalLocal();
@@ -554,6 +555,7 @@ export function initSession() {
   if (location.protocol === 'http:' || location.protocol === 'https:') {
     refreshStatus();
   }
+  return true;
 }
 
 export async function refreshStatus() {
