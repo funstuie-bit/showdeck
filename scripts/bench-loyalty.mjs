@@ -8,10 +8,68 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
+// Optional end-to-end run. Install Playwright and WebKit, then run
+// RUNTIME=bun WEBKIT=1 node scripts/bench-loyalty.mjs
+async function measureDesk(url) {
+  const { webkit } = await import('playwright');
+  const browser = await webkit.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+    const errors = [];
+    page.on('pageerror', err => errors.push(err.message));
+    await page.addInitScript(() => {
+      window.sockets = [];
+      window.WebSocket = class extends WebSocket {
+        constructor(...args) { super(...args); window.sockets.push(this); }
+      };
+    });
+    await page.goto(url + '/#/live');
+    await page.waitForSelector('.live-feed-list');
+    await page.waitForFunction(() => window.sockets[0]?.readyState === 1);
+    await page.evaluate(async () => {
+      window.session = await import('/js/live/session.js');
+      window.feed = document.querySelector('.live-feed-list');
+    });
+    const post = async i => {
+      const response = await fetch(url + '/api/ingest', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'comment', platform: 'tiktok', user: 'viewer' + i, text: 'Test message ' + i + '!' }),
+      });
+      assert.ok((await response.json()).ok);
+    };
+    const visible = i => page.waitForFunction(n =>
+      window.feed.textContent.includes('Test message ' + n + '!') &&
+      window.session.getState().stats.comments === n, i);
+    const samples = [];
+    let count = 0;
+    for (const burst of [100, 150, 150, 150]) {
+      const start = performance.now();
+      for (let i = 0; i < burst; i += 10) {
+        await Promise.all(Array.from({ length: 10 }, () => post(++count)));
+      }
+      await visible(count);
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      if (burst === 150) samples.push(performance.now() - start);
+    }
+    await page.evaluate(() => window.sockets[0].close());
+    await page.waitForFunction(() => window.sockets[0].readyState === 3);
+    await post(++count);
+    await visible(count);
+    const restored = await page.evaluate(() => [...window.feed.children].map(row => row.textContent));
+    assert.equal(restored.length, 80);
+    assert.equal(new Set(restored).size, 80);
+    assert.deepEqual(errors, []);
+    console.log({ webkit: browser.version(), burst150MedianMs: samples.sort((a, b) => a - b)[1],
+      comments: count, restoredRows: restored.length });
+  } finally {
+    await browser.close();
+  }
+}
+
 async function measure(size) {
   const viewers = Array.from({ length: size }, (_, i) => ({
     user: 'viewer' + i, platform: 'tiktok', points: (i * 7919) % 5000,
-    diamonds: i % 80, gifts: 4, messages: 10, lastSeenTs: 1798200000000, lastCommentTs: 1798200000000,
+    diamonds: i % 80, gifts: 4, messages: 10, lastSeenTs: 1798200000000, lastCommentTs: 0,
   }));
   const socket = createServer().listen(0, '127.0.0.1');
   await once(socket, 'listening');
@@ -27,6 +85,7 @@ async function measure(size) {
       { stdio: ['ignore', 'pipe', 'inherit'] });
     const [banner] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(5000) });
     assert.ok(banner.toString().includes(url));
+    if (process.env.WEBKIT) return await measureDesk(url);
     const status = [], likes = [];
     for (let i = 0; i < 12; i++) {
       const start = performance.now();
@@ -65,4 +124,4 @@ async function measure(size) {
   }
 }
 
-for (const n of [1000, 10000, 100000]) await measure(n);
+for (const n of process.env.WEBKIT ? [100000] : [1000, 10000, 100000]) await measure(n);
