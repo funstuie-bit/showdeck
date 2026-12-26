@@ -12,6 +12,7 @@ import {
   pickWheelSlice,
   timerBumpForEvent,
 } from '../core/engage-core.js';
+import { buildBackupPayload, parseBackupPayload } from '../core/backup-core.js';
 import * as brandStore from '../store/brand.js';
 import { startBridge, onEvent, sendAction, status as bridgeStatus } from './ws.js';
 import { newRule, match, apply, applyRules } from './rules.js';
@@ -44,7 +45,9 @@ let pollInst = null;
 let giveawayInst = null;
 
 const state = {
-  stats: { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0 },
+  stats: { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0, viewers: 0, peakViewers: 0 },
+  startedAt: null,
+  battle: null,
   latestFollower: null,
   topGifter: { user: null, total: 0 },
   giftTotals: new Map(),
@@ -63,6 +66,12 @@ const state = {
     blockedWords: [],
     blockLinks: false,
     featuredAutoHideSec: 12,
+  },
+  highlights: {
+    enabled: true,
+    questions: true,
+    keywords: [],
+    bigGiftDiamonds: 100,
   },
   poll: { active: false, question: '', options: [], total: 0 },
   giveaway: { active: false, keyword: '!enter', gifterWeight: 2, entrantsCount: 0, entrants: [], winner: null },
@@ -324,7 +333,41 @@ function runAction(a, ev) {
   }
 }
 
+function mergeBattleState(prev, ev) {
+  const prevList = (prev && Array.isArray(prev.competitors)) ? prev.competitors : [];
+  const incoming = Array.isArray(ev.competitors) ? ev.competitors : [];
+  const competitors = incoming.length > 0
+    ? incoming.map((c, idx) => {
+        const m = prevList.find((p) => p.id && p.id === c.id) || prevList[idx];
+        return {
+          id: String(c.id || idx),
+          name: c.name || (m && m.name) || `Host ${idx + 1}`,
+          score: Math.max(0, Math.floor(Number(c.score) || 0)),
+        };
+      })
+    : prevList.map((p) => ({ ...p }));
+  return {
+    active: Boolean(ev.active),
+    status: ev.status || (ev.active ? 'update' : 'end'),
+    competitors,
+    updatedAt: Number(ev.ts) || Date.now(),
+  };
+}
+
 function handleEvent(ev) {
+  if (ev && ev.type === 'viewers') {
+    const v = Math.max(0, Math.floor(Number(ev.count) || 0));
+    state.stats.viewers = v;
+    if (v > state.stats.peakViewers) state.stats.peakViewers = v;
+    busEmit('session:updated', { kind: 'stats' });
+    return;
+  }
+  if (ev && ev.type === 'battle') {
+    state.battle = mergeBattleState(state.battle, ev);
+    busEmit('session:updated', { kind: 'battle' });
+    return;
+  }
+
   const mod = checkModeration(ev, state.moderation);
   const enriched = mod.allowed ? ev : { ...ev, _blocked: mod.reason };
 
@@ -431,6 +474,7 @@ function applyBridgeState(remote) {
     writeGamesLocal(state.games);
   }
   if (remote.moderation) state.moderation = { ...state.moderation, ...remote.moderation };
+  if (remote.highlights) state.highlights = { ...state.highlights, ...remote.highlights };
   if (remote.poll) state.poll = remote.poll;
   if (remote.giveaway) state.giveaway = remote.giveaway;
   if (remote.wheel) state.wheel = remote.wheel;
@@ -465,6 +509,10 @@ export function initSession() {
   });
   busOn('bridge-meta', (meta) => {
     state.meta = { ...state.meta, ...meta };
+    if (meta && meta.liveSession) {
+      if ('startedAt' in meta.liveSession) state.startedAt = meta.liveSession.startedAt;
+      if ('battle' in meta.liveSession) state.battle = meta.liveSession.battle;
+    }
     busEmit('session:updated', { kind: 'meta' });
   });
   busOn('bridge-featured', (item) => {
@@ -493,6 +541,8 @@ export function initSession() {
   busOn('session-hydrate', (sess) => {
     if (!sess || typeof sess !== 'object') return;
     if (sess.stats) state.stats = { ...state.stats, ...sess.stats };
+    if ('startedAt' in sess) state.startedAt = sess.startedAt;
+    if ('battle' in sess) state.battle = sess.battle;
     if (sess.topGifter) state.topGifter = { ...sess.topGifter };
     if ('latestFollower' in sess) state.latestFollower = sess.latestFollower;
     if (Array.isArray(sess.recentEvents)) {
@@ -527,6 +577,16 @@ export async function refreshStatus() {
     if (Array.isArray(data.media)) state.media = data.media;
     if (data.loyalty) state.loyalty = data.loyalty;
     if (data.state) applyBridgeState(data.state);
+    if (data.liveSession) {
+      if (data.liveSession.stats) state.stats = { ...state.stats, ...data.liveSession.stats };
+      if ('startedAt' in data.liveSession) state.startedAt = data.liveSession.startedAt;
+      if ('battle' in data.liveSession) state.battle = data.liveSession.battle;
+      if (data.liveSession.topGifter) state.topGifter = { ...data.liveSession.topGifter };
+      if ('latestFollower' in data.liveSession) state.latestFollower = data.liveSession.latestFollower;
+      if (Array.isArray(data.liveSession.recentEvents) && state.feed.length === 0) {
+        state.feed = data.liveSession.recentEvents.slice().reverse().slice(0, FEED_LIMIT);
+      }
+    }
     if (Array.isArray(data.sounds)) await sounds.syncCustom(data.sounds);
     busEmit('session:updated', { kind: 'status' });
     return data;
@@ -584,6 +644,13 @@ export function setModeration(patch) {
   postState({ moderation: state.moderation });
   busEmit('session:updated', { kind: 'moderation' });
   return state.moderation;
+}
+
+export function setHighlights(patch) {
+  state.highlights = { ...state.highlights, ...patch };
+  postState({ highlights: state.highlights });
+  busEmit('session:updated', { kind: 'highlights' });
+  return state.highlights;
 }
 
 export function blockUser(user) {
@@ -901,7 +968,8 @@ export function stopAllAudio() {
 }
 
 export function resetCounters({ clearFeed = false } = {}) {
-  state.stats = { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0 };
+  state.stats = { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0, viewers: 0, peakViewers: 0 };
+  state.battle = null;
   state.latestFollower = null;
   state.topGifter = { user: null, total: 0 };
   state.giftTotals.clear();
@@ -909,6 +977,107 @@ export function resetCounters({ clearFeed = false } = {}) {
   sendAction({ do: 'reset-session' });
   addActionLog(clearFeed ? 'switched stream — cleared previous stats & feed' : 'session counters reset');
   busEmit('session:updated', { kind: 'stats' });
+}
+
+// -- 1-Click Settings Backup & Restore --------------------------------------
+
+export function exportSettingsBackup() {
+  let theme = 'slate';
+  let monitorPrefs = null;
+  try {
+    theme = localStorage.getItem('showdeck.theme') === 'light' ? 'light' : 'slate';
+    monitorPrefs = {
+      fontSize: Number(localStorage.getItem('showdeck.monitor.fontSize')) || 22,
+      compact: localStorage.getItem('showdeck.monitor.compact') === '1',
+    };
+  } catch { /* ignore */ }
+
+  const payload = buildBackupPayload({
+    appVersion: state.meta.version || '0.10.0',
+    brand: brandStore.get(),
+    goals: state.goals,
+    games: state.games,
+    moderation: state.moderation,
+    highlights: state.highlights,
+    wheel: state.wheel,
+    timer: state.timer,
+    tts: state.tts,
+    rules: state.rules,
+    loyaltyConfig: state.loyalty && state.loyalty.config ? state.loyalty.config : null,
+    theme,
+    monitorPrefs,
+  });
+
+  const stamp = new Date().toISOString().slice(0, 10);
+  const filename = `showdeck-backup-${stamp}.json`;
+  const json = JSON.stringify(payload, null, 2) + '\n';
+
+  if (window.__showdeckNative && typeof window.__showdeckNative.saveTextFile === 'function') {
+    window.__showdeckNative.saveTextFile(filename, json);
+  } else {
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  addActionLog('exported settings backup: ' + filename);
+  return { filename, payload };
+}
+
+export async function importSettingsBackup(rawText) {
+  const parsed = parseBackupPayload(rawText);
+  if (!parsed.ok) return parsed;
+
+  const { statePatch, rules, loyaltyConfig, ui } = parsed.backup;
+
+  if (statePatch && Object.keys(statePatch).length > 0) {
+    if (statePatch.brand) {
+      brandStore.save(statePatch.brand, { sync: false });
+      busEmit('brand:changed', brandStore.get());
+    }
+    applyBridgeState(statePatch);
+    if (location.protocol === 'http:' || location.protocol === 'https:') {
+      await fetch('/state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(statePatch),
+      }).catch(() => {});
+    }
+  }
+
+  if (Array.isArray(rules)) {
+    state.rules = rules.map(sanitizeRule);
+    writeRulesLocal(state.rules);
+  }
+
+  if (loyaltyConfig && (location.protocol === 'http:' || location.protocol === 'https:')) {
+    await updateLoyaltyConfig(loyaltyConfig).catch(() => {});
+  }
+
+  if (ui && ui.theme) {
+    if (ui.theme === 'light') document.documentElement.setAttribute('data-theme', 'light');
+    else document.documentElement.removeAttribute('data-theme');
+    try { localStorage.setItem('showdeck.theme', ui.theme); } catch { /* ignore */ }
+  }
+  if (ui && ui.monitorPrefs) {
+    try {
+      if (Number.isFinite(Number(ui.monitorPrefs.fontSize))) {
+        localStorage.setItem('showdeck.monitor.fontSize', String(ui.monitorPrefs.fontSize));
+      }
+      if ('compact' in ui.monitorPrefs) {
+        localStorage.setItem('showdeck.monitor.compact', ui.monitorPrefs.compact ? '1' : '0');
+      }
+    } catch { /* ignore */ }
+  }
+
+  addActionLog('restored settings backup' + (parsed.summary.rulesCount ? ` (${parsed.summary.rulesCount} rules)` : ''));
+  busEmit('session:updated', { kind: 'state' });
+  return { ok: true, summary: parsed.summary };
 }
 
 // -- Bridge control APIs ----------------------------------------------------

@@ -49,13 +49,13 @@ curl -X POST http://127.0.0.1:7777/api/ingest \
   -d '{"platform":"youtube","type":"comment","user":"sam","text":"hello from youtube!"}'
 ```
 
-**Run tests (164 unit & integration tests):**
+**Run tests (172 unit & integration tests):**
 ```sh
 node --test bridge/tests/
 ```
 
 **Build installers / Homebrew / Apple notarisation:**
-* Local macOS `.dmg`: `sh scripts/package.sh 0.9.0`
+* Local macOS `.dmg`: `sh scripts/package.sh 0.10.0`
 * Automated cross-platform releases: push a `v*` tag (`.github/workflows/release.yml`)
 * Homebrew Cask & Apple Developer signing guide: [docs/INSTALL-AND-SIGNING.md](docs/INSTALL-AND-SIGNING.md)
 
@@ -107,8 +107,8 @@ node --test bridge/tests/
 | **Launchpad** | Pre-stream checklist (Brand, Source, OBS, Rules), one-click Mock Mode, and recent session logs. |
 | **Brand Kit** | Channel name, tagline, logo, accent/text colours & 6 social handles — dynamically themes the studio and syncs live to OBS. |
 | **Overlay / Scene / Thumbnail** | Shared visual editor with 20 overlay presets, scene templates, live chroma/wall keying, 7 bundled creator fonts, corner resize handles, snap guides, text outline/shadow/pill FX, and 16:9 / 9:16 PNG export. |
-| **Live Panel (Producer Desk)** | Clean 4-tab workspace (**Producer Desk**, **Engage & Moderation**, **Rules & OBS**, **Connections & OBS**) with unified multi-platform feed (**TikTok LIVE**, **YouTube Live**, **Twitch**, **Kick**, Chrome/Brave relay for **Instagram/Facebook/Rumble**), private **Producer → Creator Cues**, one-click comment spotlight & ban, Soundboard (`1–9`), Live Polls (`!vote`), Giveaways (`!enter`), GIF/WebM/MP4 media alerts, moderation, TTS, and continuous rules engine. |
-| **Creator Monitor** | Dedicated second-screen pop-out window (`#/monitor`, `⌘M` on Mac) facing the live creator — huge scalable chat (no `liked x1` noise), live stats & goal bar, gifts/followers thank-you rail, spotlighted viewer comment, and private **Producer Cues** that never appear on OBS. |
+| **Live Panel (Producer Desk)** | Clean 4-tab workspace (**Producer Desk**, **Engage & Moderation**, **Rules & OBS**, **Connections & OBS**) with unified multi-platform feed (**TikTok LIVE**, **YouTube Live**, **Twitch**, **Kick**, Chrome/Brave relay for **Instagram/Facebook/Rumble**), live **Viewers**, **Stream Clock**, **TikTok PK Battle** tug-of-war bar & coin drops, chat search & auto-highlights, private **Producer → Creator Cues**, one-click comment spotlight & ban, Soundboard (`1–9`), Live Polls (`!vote`), Giveaways (`!enter`), GIF/WebM/MP4 media alerts, moderation, TTS, continuous rules engine, and **1-click Settings Backup & Restore** (`.json`). |
+| **Creator Monitor** | Dedicated second-screen pop-out window (`#/monitor`, `⌘M` on Mac) facing the live creator — native **Always-on-Top (`📌 Pin`)** & **Compact** mode for single-screen floating, huge scalable chat (no `liked x1` noise) with auto-highlights (questions `?`, mentions, big gifts, coin drops), live chat search, keyboard shortcuts (`/` search, `J` jump to latest, `Esc` dismiss, `P` pin, `C` compact), live viewers + stream clock + PK Battle bar, gifts/followers thank-you rail, spotlighted viewer comment, and private **Producer Cues** that never appear on OBS. |
 | **Games & Timers** | Transparent 1920×1080 or 1080×1920 (`?layout=vertical`) OBS browser sources for **Spin Wheel** (`?game=wheel`), **Subathon Timer** (`?game=timer` — auto-adds time on follows/subs/diamonds), **Like Race** (`?game=likerace`), and 60fps **2D-physics Gift Drop** (`?game=giftdrop`). |
 | **Analytics & Loyalty** | Lifetime multi-session stream charts (diamonds, chat trend, platform mix, best hours to stream, clickable session links to Clips) plus persistent local **Viewer Points, Ranks & `!redeem` Rewards** (auto-triggers OBS alerts or Spin Wheel). |
 | **Clips, Post & Calendar** | Visual hype-spike waveform + `ffmpeg` cut scripts, multi-platform character/ad-safety post checker, and drag-and-drop weekly calendar with `.ics` export. |

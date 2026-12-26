@@ -18,7 +18,7 @@ static NSString * const kStudioURL  = @"http://127.0.0.1:7777";
 static NSString * const kMonitorURL = @"http://127.0.0.1:7777/#/monitor";
 static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
 
-@interface ShowdeckAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate>
+@interface ShowdeckAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate, WKScriptMessageHandler>
 @property (nonatomic, strong) NSWindow *mainWindow;
 @property (nonatomic, strong) WKWebView *mainWebView;
 @property (nonatomic, strong) NSMutableArray<NSWindow *> *popupWindows;
@@ -58,6 +58,24 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
 - (WKWebViewConfiguration *)makeWebConfig {
     WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
     cfg.preferences.javaScriptCanOpenWindowsAutomatically = YES;
+
+    WKUserContentController *ucc = [[WKUserContentController alloc] init];
+    [ucc addScriptMessageHandler:self name:@"showdeck"];
+    NSString *bridgeJS =
+        @"window.__showdeckNative = {"
+        @"  macos: true,"
+        @"  setAlwaysOnTop: function(flag) {"
+        @"    try { window.webkit.messageHandlers.showdeck.postMessage({ action: 'setAlwaysOnTop', value: Boolean(flag) }); return true; } catch (e) { return false; }"
+        @"  },"
+        @"  saveTextFile: function(filename, content) {"
+        @"    try { window.webkit.messageHandlers.showdeck.postMessage({ action: 'saveTextFile', filename: String(filename || 'showdeck-backup.json'), content: String(content || '') }); return true; } catch (e) { return false; }"
+        @"  }"
+        @"};";
+    WKUserScript *script = [[WKUserScript alloc] initWithSource:bridgeJS
+                                                  injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                               forMainFrameOnly:YES];
+    [ucc addUserScript:script];
+    cfg.userContentController = ucc;
     return cfg;
 }
 
@@ -129,6 +147,11 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
                                               keyEquivalent:@"m"];
     monItem.target = self;
     [winMenu addItem:monItem];
+    NSMenuItem *floatItem = [[NSMenuItem alloc] initWithTitle:@"Toggle Float on Top"
+                                                       action:@selector(toggleActiveWindowFloat:)
+                                                keyEquivalent:@"P"];
+    floatItem.target = self;
+    [winMenu addItem:floatItem];
     NSMenuItem *reloadItem = [[NSMenuItem alloc] initWithTitle:@"Reload Window"
                                                         action:@selector(reloadActiveWindow:)
                                                  keyEquivalent:@"r"];
@@ -220,6 +243,20 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
     [wv loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:kMonitorURL]]];
     [NSApp activateIgnoringOtherApps:YES];
     [win makeKeyAndOrderFront:nil];
+}
+
+- (void)toggleActiveWindowFloat:(id)sender {
+    NSWindow *key = [NSApp keyWindow] ?: self.mainWindow;
+    if (!key) return;
+    BOOL next = (key.level != NSFloatingWindowLevel);
+    key.level = next ? NSFloatingWindowLevel : NSNormalWindowLevel;
+    for (NSView *sub in key.contentView.subviews) {
+        if ([sub isKindOfClass:[WKWebView class]]) {
+            NSString *js = [NSString stringWithFormat:@"window.dispatchEvent(new CustomEvent('showdeck-float-changed', { detail: %@ }));", next ? @"true" : @"false"];
+            [(WKWebView *)sub evaluateJavaScript:js completionHandler:nil];
+            break;
+        }
+    }
 }
 
 - (void)reloadActiveWindow:(id)sender {
@@ -447,6 +484,39 @@ completionHandler:(void (^)(void))completionHandler {
     [alert addButtonWithTitle:@"OK"];
     [alert runModal];
     completionHandler();
+}
+
+#pragma mark - WKScriptMessageHandler (Native Always-on-Top & Save Sheet)
+
+- (void)userContentController:(WKUserContentController *)userContentController
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+    if (![message.name isEqualToString:@"showdeck"]) return;
+    if (![message.body isKindOfClass:[NSDictionary class]]) return;
+    NSDictionary *payload = (NSDictionary *)message.body;
+    NSString *action = [payload[@"action"] isKindOfClass:[NSString class]] ? payload[@"action"] : @"";
+
+    if ([action isEqualToString:@"setAlwaysOnTop"]) {
+        BOOL flag = [payload[@"value"] boolValue];
+        NSWindow *win = message.webView.window ?: [NSApp keyWindow] ?: self.mainWindow;
+        if (win) {
+            win.level = flag ? NSFloatingWindowLevel : NSNormalWindowLevel;
+        }
+        return;
+    }
+
+    if ([action isEqualToString:@"saveTextFile"]) {
+        NSString *filename = [payload[@"filename"] isKindOfClass:[NSString class]] ? payload[@"filename"] : @"showdeck-backup.json";
+        NSString *content = [payload[@"content"] isKindOfClass:[NSString class]] ? payload[@"content"] : @"";
+        NSWindow *win = message.webView.window ?: self.mainWindow;
+        NSSavePanel *panel = [NSSavePanel savePanel];
+        panel.nameFieldStringValue = filename;
+        [panel beginSheetModalForWindow:win completionHandler:^(NSModalResponse result) {
+            if (result == NSModalResponseOK && panel.URL) {
+                [content writeToURL:panel.URL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            }
+        }];
+        return;
+    }
 }
 
 #pragma mark - WKNavigationDelegate & Downloads

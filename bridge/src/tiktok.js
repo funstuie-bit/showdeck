@@ -5,7 +5,17 @@
 // TikTokLiveConnection, WebcastEvent.CHAT/GIFT/LIKE, ControlEvent.ERROR,
 // signApiKey option, listeners registered BEFORE connect().
 import { ControlEvent, TikTokLiveConnection, WebcastEvent } from 'tiktok-live-connector';
-import { normChat, normGift, normLike, normFollow, normShare, normSubscribe } from './normalize.js';
+import {
+  normChat,
+  normGift,
+  normLike,
+  normFollow,
+  normShare,
+  normSubscribe,
+  normRoomUser,
+  normEnvelope,
+  normBattle,
+} from './normalize.js';
 
 const now = () => Date.now();
 
@@ -23,6 +33,17 @@ export function connect(handle, { emit, status, signApiKey } = {}) {
   if (WebcastEvent.FOLLOW)    conn.on(WebcastEvent.FOLLOW,    e => emit(tag(normFollow(e))));
   if (WebcastEvent.SHARE)     conn.on(WebcastEvent.SHARE,     e => emit(tag(normShare(e))));
   if (WebcastEvent.SUBSCRIBE) conn.on(WebcastEvent.SUBSCRIBE, e => emit(tag(normSubscribe(e))));
+  if (WebcastEvent.ROOM_USER) conn.on(WebcastEvent.ROOM_USER, e => emit(tag(normRoomUser(e))));
+  if (WebcastEvent.ENVELOPE)  conn.on(WebcastEvent.ENVELOPE,  e => emit(tag(normEnvelope(e))));
+  if (WebcastEvent.LINK_MIC_BATTLE) {
+    conn.on(WebcastEvent.LINK_MIC_BATTLE, e => emit(tag(normBattle(e, 'start'))));
+  }
+  if (WebcastEvent.LINK_MIC_ARMIES) {
+    conn.on(WebcastEvent.LINK_MIC_ARMIES, e => emit(tag(normBattle(e, 'update'))));
+  }
+  if (WebcastEvent.LINK_MIC_BATTLE_PUNISH_FINISH) {
+    conn.on(WebcastEvent.LINK_MIC_BATTLE_PUNISH_FINISH, e => emit(tag(normBattle(e, 'end'))));
+  }
   if (ControlEvent.ERROR) {
     conn.on(ControlEvent.ERROR, e => emit({ type: 'system', text: 'error: ' + (e?.info ?? 'unknown'), ts: now() }));
   }

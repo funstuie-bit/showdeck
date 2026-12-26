@@ -7,6 +7,7 @@ import { registerTool, emitStatus } from '../main.js';
 import { get as getBrand } from '../store/brand.js';
 import { on as busOn } from '../core/bus.js';
 import { buildWidgetUrl } from '../core/widget-url.js';
+import { classifyHighlight, matchesChatSearch, formatStreamDuration } from '../core/highlights-core.js';
 import { newRule } from '../live/rules.js';
 import {
   initSession,
@@ -33,6 +34,7 @@ import {
   uploadMedia,
   deleteMedia,
   setModeration,
+  setHighlights,
   blockUser,
   unblockUser,
   setTtsConfig,
@@ -47,6 +49,8 @@ import {
   controlObs,
   switchObsScene,
   ruleSummary,
+  exportSettingsBackup,
+  importSettingsBackup,
 } from '../live/session.js';
 
 function ensureStyles() {
@@ -346,10 +350,42 @@ function ensureStyles() {
 .live-desk-right { display: flex; flex-direction: column; gap: 14px; }
 .live-desk-grid .live-feed-list { height: 440px; }
 .live-compact-stats {
-  display: grid; grid-template-columns: minmax(180px, 1.4fr) repeat(4, minmax(90px, 1fr));
+  display: grid; grid-template-columns: minmax(105px, 0.9fr) minmax(175px, 1.35fr) repeat(4, minmax(90px, 1fr));
   gap: 10px; margin: 0 0 14px;
 }
-@media (max-width: 820px) { .live-compact-stats { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 900px) { .live-compact-stats { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 600px) { .live-compact-stats { grid-template-columns: repeat(2, 1fr); } }
+.live-battle-bar {
+  display: none; flex-direction: column; gap: 6px;
+  padding: 10px 14px; border-radius: 10px; margin: 0 0 14px;
+  background: linear-gradient(90deg, rgba(230,57,70,0.14), rgba(56,189,248,0.14));
+  border: 1px solid var(--border);
+}
+.live-battle-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  font-size: 13px; font-weight: 700; color: var(--text-strong, #fff);
+}
+.live-battle-track {
+  height: 8px; border-radius: 999px; overflow: hidden; background: #38bdf8;
+  border: 1px solid var(--border); display: flex;
+}
+.live-battle-fill-a { height: 100%; background: #fe2c55; transition: width 0.35s ease; }
+.live-feed-search {
+  width: 100%; margin-bottom: 8px; box-sizing: border-box;
+}
+.ev-hl-q { background: rgba(56, 189, 248, 0.11); border-left: 3px solid #38bdf8; padding-left: 6px; border-radius: 4px; }
+.ev-hl-kw { background: rgba(168, 85, 247, 0.14); border-left: 3px solid #a855f7; padding-left: 6px; border-radius: 4px; }
+.ev-hl-gold { background: rgba(245, 185, 66, 0.16); border-left: 3px solid #f5b942; padding-left: 6px; border-radius: 4px; font-weight: 700; }
+.hl-pill {
+  display: inline-block; padding: 0 5px; border-radius: 4px; margin-right: 5px;
+  font-family: var(--font-mono); font-size: 9px; font-weight: 800; vertical-align: middle;
+}
+.hl-pill.q { background: rgba(56, 189, 248, 0.24); color: #7dd3fc; }
+.hl-pill.kw { background: rgba(168, 85, 247, 0.28); color: #e9d5ff; }
+.hl-pill.gold { background: rgba(245, 185, 66, 0.28); color: #fde68a; }
+.live-sub-divider {
+  margin: 12px 0 10px; padding-top: 10px; border-top: 1px solid var(--border);
+}
 .live-mini-goal {
   height: 6px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border);
   overflow: hidden; margin-top: 6px;
@@ -381,6 +417,7 @@ function ensureStyles() {
 function feedLine(ev) {
   switch (ev.type) {
     case 'gift':      return ev.user + ' sent ' + ev.gift + ' x' + ev.count + ' (' + ev.diamonds + ' diamonds)';
+    case 'envelope':  return '🪙 ' + (ev.user || 'Someone') + ' dropped a treasure box (' + (ev.coins || 0) + ' coins)';
     case 'like':      return ev.user + ' liked x' + ev.count;
     case 'follow':    return ev.user + ' followed';
     case 'share':     return ev.user + ' shared the stream';
@@ -392,7 +429,7 @@ function feedLine(ev) {
 }
 
 function feedClass(type) {
-  if (type === 'gift') return 'ev-gift';
+  if (type === 'gift' || type === 'envelope') return 'ev-gift';
   if (type === 'comment') return 'ev-comment';
   if (type === 'like') return 'ev-like';
   if (type === 'follow' || type === 'share' || type === 'subscribe') return 'ev-social';
@@ -759,6 +796,75 @@ registerTool('live', {
     workspaces.desk.appendChild(connCard);
     workspaces.connections.appendChild(extraConnCard);
 
+    // -- 1-Click Settings Backup & Restore Card (inside Connections tab) --
+    const backupCard = document.createElement('div');
+    backupCard.className = 'live-card';
+    const backupTitle = document.createElement('div');
+    backupTitle.className = 'live-section-title';
+    backupTitle.textContent = 'SETTINGS BACKUP & RESTORE (1-CLICK PORTABLE JSON)';
+    const backupNote = document.createElement('div');
+    backupNote.className = 'live-muted';
+    backupNote.style.marginBottom = '10px';
+    backupNote.textContent = 'Export or restore your Brand Kit, goals, gift rules, moderation lists, chat highlights, spin wheel slices, subathon timer, TTS, loyalty config & theme in one file.';
+    const backupRow = document.createElement('div');
+    backupRow.className = 'live-row';
+    const exportBkBtn = document.createElement('button');
+    exportBkBtn.type = 'button';
+    exportBkBtn.className = 'live-btn primary';
+    exportBkBtn.textContent = '⬇ Export Backup (.json)';
+    exportBkBtn.addEventListener('click', () => {
+      const { filename } = exportSettingsBackup();
+      backupStatus.textContent = `Saved ${filename}`;
+      backupStatus.style.color = 'var(--ok)';
+      emitStatus('exported backup: ' + filename, 'ok');
+    });
+    const importBkInput = document.createElement('input');
+    importBkInput.type = 'file';
+    importBkInput.accept = '.json,application/json';
+    importBkInput.style.display = 'none';
+    const importBkBtn = document.createElement('button');
+    importBkBtn.type = 'button';
+    importBkBtn.className = 'live-btn';
+    importBkBtn.textContent = '⬆ Import Backup (.json)';
+    importBkBtn.addEventListener('click', () => importBkInput.click());
+    const backupStatus = document.createElement('span');
+    backupStatus.className = 'live-muted';
+
+    importBkInput.addEventListener('change', async () => {
+      const file = importBkInput.files && importBkInput.files[0];
+      importBkInput.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const res = await importSettingsBackup(text);
+        if (!res.ok) {
+          backupStatus.textContent = res.error || 'Could not restore backup';
+          backupStatus.style.color = '#ff8a93';
+          emitStatus('backup restore failed', 'err');
+          return;
+        }
+        const parts = [];
+        if (res.summary.hasBrand) parts.push('Brand');
+        if (res.summary.hasGoals) parts.push('Goals');
+        if (res.summary.rulesCount) parts.push(`${res.summary.rulesCount} rules`);
+        if (res.summary.hasModeration) parts.push('Moderation');
+        if (res.summary.hasHighlights) parts.push('Highlights');
+        if (res.summary.hasWheel) parts.push('Wheel');
+        if (res.summary.hasLoyalty) parts.push('Loyalty');
+        backupStatus.textContent = `Restored (${parts.join(', ') || 'settings'}) — synced live!`;
+        backupStatus.style.color = 'var(--ok)';
+        emitStatus('settings backup restored', 'ok');
+        renderAll();
+      } catch (err) {
+        backupStatus.textContent = 'Failed to read file: ' + (err && err.message ? err.message : err);
+        backupStatus.style.color = '#ff8a93';
+      }
+    });
+
+    backupRow.append(exportBkBtn, importBkBtn, importBkInput, backupStatus);
+    backupCard.append(backupTitle, backupNote, backupRow);
+    workspaces.connections.appendChild(backupCard);
+
     goLiveBtn.addEventListener('click', async () => {
       goLiveBtn.disabled = true;
       goLiveBtn.textContent = 'Connecting...';
@@ -807,9 +913,11 @@ registerTool('live', {
     obsRefreshBtn.addEventListener('click', () => controlObs({ action: 'refresh' }));
     obsDiscBtn.addEventListener('click', () => controlObs({ action: 'disconnect' }));
 
-    // -- Compact Single-Row Telemetry Strip (Diamonds+Goal, Likes, Follows, Comments, Top) --
+    // -- Compact Single-Row Telemetry Strip (Viewers, Diamonds+Goal, Likes, Follows, Comments, Top) --
     const statsGrid = document.createElement('div');
     statsGrid.className = 'live-compact-stats';
+    const viewersCard = statCard('viewers', 'viewers');
+    viewersCard.v.textContent = '—';
     const diamonds = statCard('diamonds', 'diamonds');
     const miniGoalBar = document.createElement('div');
     miniGoalBar.className = 'live-mini-goal';
@@ -825,8 +933,28 @@ registerTool('live', {
     const topCard = statCard('top', 'top gifter');
     topCard.v.style.fontSize = '15px';
     topCard.v.textContent = '—';
-    for (const c of [diamonds, likes, follows, comments, topCard, shares]) statsGrid.appendChild(c.card);
+    for (const c of [viewersCard, diamonds, likes, follows, comments, topCard, shares]) statsGrid.appendChild(c.card);
     workspaces.desk.appendChild(statsGrid);
+
+    // -- Active PK Battle Bar (auto-appears during TikTok PK Battles) --
+    const battleBar = document.createElement('div');
+    battleBar.className = 'live-battle-bar';
+    const battleHead = document.createElement('div');
+    battleHead.className = 'live-battle-head';
+    const battleLeft = document.createElement('span');
+    const battleMid = document.createElement('span');
+    battleMid.className = 'live-badge ok';
+    battleMid.textContent = '⚔ PK BATTLE';
+    const battleRight = document.createElement('span');
+    battleHead.append(battleLeft, battleMid, battleRight);
+    const battleTrack = document.createElement('div');
+    battleTrack.className = 'live-battle-track';
+    const battleFillA = document.createElement('div');
+    battleFillA.className = 'live-battle-fill-a';
+    battleFillA.style.width = '50%';
+    battleTrack.appendChild(battleFillA);
+    battleBar.append(battleHead, battleTrack);
+    workspaces.desk.appendChild(battleBar);
 
     // -- Editable Stream Goals Card (lives cleanly in Engage & Moderation tab) --
     const goalCard = document.createElement('div');
@@ -915,8 +1043,9 @@ registerTool('live', {
     const rightCol = document.createElement('div');
     rightCol.className = 'live-desk-right';
 
-    // Feed card with filter pills (hides repetitive liked x1 spam by default!)
+    // Feed card with filter pills + live search (hides repetitive liked x1 spam by default!)
     let feedFilter = 'main'; // 'main' (Chat + Gifts + Follows) | 'chat' | 'all'
+    let feedQuery = '';
     const feedCard = document.createElement('div');
     feedCard.className = 'live-card';
     const feedTitle = document.createElement('div');
@@ -939,9 +1068,17 @@ registerTool('live', {
       filterPills.appendChild(p);
     }
     feedTitle.append(feedTitleLbl, filterPills);
+    const feedSearchIn = document.createElement('input');
+    feedSearchIn.type = 'search';
+    feedSearchIn.className = 'live-input live-feed-search';
+    feedSearchIn.placeholder = 'Filter live feed by viewer, word, or gift…';
+    feedSearchIn.addEventListener('input', () => {
+      feedQuery = feedSearchIn.value.trim();
+      renderFeed();
+    });
     const feedList = document.createElement('div');
     feedList.className = 'live-feed-list';
-    feedCard.append(feedTitle, feedList);
+    feedCard.append(feedTitle, feedSearchIn, feedList);
 
     // Soundboard card
     const sbCard = document.createElement('div');
@@ -1344,7 +1481,50 @@ registerTool('live', {
     });
 
     ttsRow.append(ttsOnLbl, voiceSel, document.createTextNode('rate'), rateIn, document.createTextNode('pitch'), pitchIn, customTtsIn, testTtsBtn);
-    engPanels.modtts.append(modRow1, blockedChips, ttsRow);
+
+    // Chat Auto-Highlights config row (synced to Creator Monitor & Producer Desk)
+    const hlWrap = document.createElement('div');
+    hlWrap.className = 'live-sub-divider';
+    const hlSecTitle = document.createElement('div');
+    hlSecTitle.className = 'live-section-title';
+    hlSecTitle.textContent = 'CHAT AUTO-HIGHLIGHTS (SYNCED TO CREATOR MONITOR)';
+    const hlRow = document.createElement('div');
+    hlRow.className = 'live-row';
+    const hlQlbl = document.createElement('label');
+    hlQlbl.className = 'live-muted';
+    hlQlbl.style.cssText = 'display:inline-flex;align-items:center;gap:4px;cursor:pointer';
+    const hlQcb = document.createElement('input');
+    hlQcb.type = 'checkbox';
+    hlQcb.checked = s.highlights.questions !== false;
+    hlQcb.addEventListener('change', () => setHighlights({ questions: hlQcb.checked }));
+    hlQlbl.append(hlQcb, document.createTextNode('Highlight questions (?)'));
+
+    const hlKwIn = document.createElement('input');
+    hlKwIn.className = 'live-input';
+    hlKwIn.placeholder = 'Highlight keywords (comma-separated, plus your Brand name)';
+    hlKwIn.style.flex = '1';
+    hlKwIn.style.minWidth = '210px';
+    hlKwIn.value = (s.highlights.keywords || []).join(', ');
+    hlKwIn.addEventListener('change', () => {
+      setHighlights({ keywords: hlKwIn.value.split(',').map((k) => k.trim()).filter(Boolean) });
+    });
+
+    const hlBigLbl = document.createElement('span');
+    hlBigLbl.className = 'live-muted';
+    hlBigLbl.textContent = 'Big gift ≥ 💎:';
+    const hlBigIn = document.createElement('input');
+    hlBigIn.className = 'live-input';
+    hlBigIn.type = 'number';
+    hlBigIn.min = '1';
+    hlBigIn.style.width = '78px';
+    hlBigIn.value = String(s.highlights.bigGiftDiamonds ?? 100);
+    hlBigIn.addEventListener('change', () => {
+      setHighlights({ bigGiftDiamonds: Math.max(1, Number(hlBigIn.value) || 100) });
+    });
+    hlRow.append(hlQlbl, hlKwIn, hlBigLbl, hlBigIn);
+    hlWrap.append(hlSecTitle, hlRow);
+
+    engPanels.modtts.append(modRow1, blockedChips, ttsRow, hlWrap);
 
     engCard.append(engTitle, engTabs, engPanels.poll, engPanels.giveaway, engPanels.loyalty, engPanels.media, engPanels.modtts);
     workspaces.engage.appendChild(engCard);
@@ -1596,7 +1776,7 @@ registerTool('live', {
     injControls.className = 'live-row';
     const injType = document.createElement('select');
     injType.className = 'live-select';
-    for (const t of ['gift', 'like', 'follow', 'share', 'subscribe', 'comment', 'system']) {
+    for (const t of ['gift', 'like', 'follow', 'share', 'subscribe', 'comment', 'viewers', 'battle', 'envelope', 'system']) {
       const o = document.createElement('option');
       o.value = t;
       o.textContent = t;
@@ -1636,6 +1816,19 @@ registerTool('live', {
         ev.diamonds = n;
       } else if (t === 'like') {
         ev.count = Number(injCount.value) || 25;
+      } else if (t === 'viewers') {
+        ev.count = Number(injCount.value) || 250;
+      } else if (t === 'envelope') {
+        ev.coins = Number(injCount.value) || 100;
+        ev.people = 10;
+      } else if (t === 'battle') {
+        const a = Number(injCount.value) || 640;
+        ev.status = 'update';
+        ev.active = a > 0;
+        ev.competitors = [
+          { id: 'host', name: getBrand().name || 'You (Host)', score: a },
+          { id: 'rival', name: injUser.value.trim() || '@rival_live', score: Math.round(a * 0.85) },
+        ];
       } else if (t === 'comment' || t === 'system') {
         ev.text = injText.value || 'lets gooo!';
       }
@@ -1971,22 +2164,30 @@ registerTool('live', {
     function renderFeed() {
       feedList.replaceChildren();
       const visible = s.feed.filter((ev) => {
-        if (feedFilter === 'chat') return ev.type === 'comment';
-        if (feedFilter === 'main') return ev.type !== 'like' && ev.type !== 'system';
+        if (feedFilter === 'chat' && ev.type !== 'comment') return false;
+        if (feedFilter === 'main' && (ev.type === 'like' || ev.type === 'system')) return false;
+        if (feedQuery && !matchesChatSearch(ev, feedQuery)) return false;
         return true;
       });
       if (visible.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'live-muted';
-        empty.textContent = s.feed.length > 0
-          ? 'No messages match this filter yet (likes are still counted in the LIKES box above).'
-          : 'Waiting for events — connect a live stream or click "Try Demo Mode" above.';
+        empty.textContent = feedQuery
+          ? `No events match "${feedQuery}".`
+          : (s.feed.length > 0
+              ? 'No messages match this filter yet (likes are still counted in the LIKES box above).'
+              : 'Waiting for events — connect a live stream or click "Try Demo Mode" above.');
         feedList.appendChild(empty);
         return;
       }
+      const brandName = getBrand().name || (s.meta && s.meta.handle) || '';
       for (const ev of visible) {
+        const hl = !ev._blocked ? classifyHighlight(ev, s.highlights, brandName) : { highlighted: false, reasons: [] };
+        const hlClass = hl.reasons.includes('big-gift') || hl.reasons.includes('envelope')
+          ? ' ev-hl-gold'
+          : (hl.reasons.includes('keyword') ? ' ev-hl-kw' : (hl.reasons.includes('question') ? ' ev-hl-q' : ''));
         const line = document.createElement('div');
-        line.className = feedClass(ev.type) + (ev._blocked ? ' ev-blocked' : '');
+        line.className = feedClass(ev.type) + (ev._blocked ? ' ev-blocked' : '') + hlClass;
         const plat = String(ev.platform || '').toLowerCase();
         const platTag = {
           tiktok: 'TT', twitch: 'TW', kick: 'KK', youtube: 'YT',
@@ -1999,11 +2200,21 @@ registerTool('live', {
           b.textContent = platTag;
           return b;
         };
+        const appendHlPill = (target) => {
+          if (!hl.highlighted) return;
+          const pill = document.createElement('span');
+          if (hl.reasons.includes('big-gift')) { pill.className = 'hl-pill gold'; pill.textContent = '★ BIG GIFT'; }
+          else if (hl.reasons.includes('envelope')) { pill.className = 'hl-pill gold'; pill.textContent = 'COIN DROP'; }
+          else if (hl.reasons.includes('keyword')) { pill.className = 'hl-pill kw'; pill.textContent = 'MENTION'; }
+          else if (hl.reasons.includes('question')) { pill.className = 'hl-pill q'; pill.textContent = 'QUESTION'; }
+          target.appendChild(pill);
+        };
         if (ev.type === 'comment') {
           line.classList.add('ev-flex');
           const span = document.createElement('span');
           const pb = makePlatSpan();
           if (pb) span.appendChild(pb);
+          appendHlPill(span);
           span.appendChild(document.createTextNode(feedLine(ev) + (ev._blocked ? ` [${ev._blocked}]` : '')));
           const starBtn = document.createElement('button');
           starBtn.type = 'button';
@@ -2021,6 +2232,7 @@ registerTool('live', {
         } else {
           const pb = makePlatSpan();
           if (pb) line.appendChild(pb);
+          appendHlPill(line);
           line.appendChild(document.createTextNode(feedLine(ev)));
         }
         feedList.appendChild(line);
@@ -2197,12 +2409,14 @@ registerTool('live', {
       badge.className = 'live-badge' + (s.meta.mode === 'tiktok' ? ' ok' : '');
 
       // Keep the Active Connection Banner super clean: collapse input form when connected!
+      const liveClock = formatStreamDuration(s.startedAt);
+      const clockBadge = liveClock ? ` · ⏱ ${liveClock}` : '';
       if (s.meta.mode === 'mock') {
         activeBanner.style.display = 'flex';
         activeBanner.className = 'live-state-banner demo';
         activeBannerText.innerHTML =
-          '<strong>● Demo Mode Active (Simulated Fake Events)</strong>' +
-          '<span>Great for testing rules, alerts &amp; Creator Monitor offline.</span>';
+          `<strong>● Demo Mode Active${clockBadge}</strong>` +
+          '<span>Simulating chat, viewers, gifts &amp; PK battles offline.</span>';
         activeBannerStop.textContent = '■ Stop Demo Mode';
         connTitle.style.display = 'none';
         srcRow.style.display = showSwitchForm ? 'flex' : 'none';
@@ -2214,8 +2428,8 @@ registerTool('live', {
         activeBanner.style.display = 'flex';
         activeBanner.className = 'live-state-banner';
         activeBannerText.innerHTML =
-          `<strong>● Connected to @${s.meta.handle} (TikTok LIVE)</strong>` +
-          '<span>Receiving live chat, likes &amp; gifts.</span>';
+          `<strong>● Connected to @${s.meta.handle} (TikTok LIVE)${clockBadge}</strong>` +
+          '<span>Receiving live chat, viewers, likes &amp; gifts.</span>';
         activeBannerStop.textContent = '■ Disconnect @' + s.meta.handle;
         connTitle.style.display = 'none';
         srcRow.style.display = showSwitchForm ? 'flex' : 'none';
@@ -2238,11 +2452,37 @@ registerTool('live', {
         connErr.style.display = '';
       }
 
+      viewersCard.v.textContent = s.stats.viewers > 0 ? s.stats.viewers.toLocaleString() : '—';
+      viewersCard.card.querySelector('.k').textContent = s.stats.peakViewers > 0
+        ? `VIEWERS (PEAK ${s.stats.peakViewers.toLocaleString()})`
+        : 'VIEWERS';
       diamonds.v.textContent = s.stats.diamonds.toLocaleString();
       likes.v.textContent = s.stats.likes.toLocaleString();
       follows.v.textContent = s.stats.follows.toLocaleString();
       shares.v.textContent = s.stats.shares.toLocaleString();
       comments.v.textContent = s.stats.comments.toLocaleString();
+
+      // Active PK Battle bar
+      if (s.battle && s.battle.active && Array.isArray(s.battle.competitors) && s.battle.competitors.length >= 2) {
+        const [a, b] = s.battle.competitors;
+        const sa = Number(a.score) || 0;
+        const sb = Number(b.score) || 0;
+        const tot = sa + sb;
+        const pctA = tot > 0 ? Math.max(6, Math.min(94, Math.round((sa / tot) * 100))) : 50;
+        battleLeft.textContent = `${a.name || 'Host 1'} — ${sa.toLocaleString()}`;
+        battleRight.textContent = `${sb.toLocaleString()} — ${b.name || 'Host 2'}`;
+        battleFillA.style.width = pctA + '%';
+        battleBar.style.display = 'flex';
+      } else {
+        battleBar.style.display = 'none';
+      }
+
+      // Sync highlights inputs when restored from backup or another window
+      if (s.highlights) {
+        hlQcb.checked = s.highlights.questions !== false;
+        if (document.activeElement !== hlKwIn) hlKwIn.value = (s.highlights.keywords || []).join(', ');
+        if (document.activeElement !== hlBigIn) hlBigIn.value = String(s.highlights.bigGiftDiamonds ?? 100);
+      }
 
       const pct = Math.min(100, (s.stats.diamonds / Math.max(1, s.goalTarget)) * 100);
       fill.style.width = pct + '%';
@@ -2324,6 +2564,19 @@ registerTool('live', {
       if (!root.isConnected) { offBrand(); return; }
       renderAll();
     });
+
+    const liveClockTimer = setInterval(() => {
+      if (!root.isConnected) { clearInterval(liveClockTimer); return; }
+      if (s.startedAt && (s.meta.mode === 'mock' || s.meta.mode === 'tiktok')) {
+        const dur = formatStreamDuration(s.startedAt);
+        const strong = activeBannerText.querySelector('strong');
+        if (strong && dur) {
+          strong.textContent = s.meta.mode === 'mock'
+            ? `● Demo Mode Active · ⏱ ${dur}`
+            : `● Connected to @${s.meta.handle} (TikTok LIVE) · ⏱ ${dur}`;
+        }
+      }
+    }, 1000);
 
     renderAll();
     renderThenList();

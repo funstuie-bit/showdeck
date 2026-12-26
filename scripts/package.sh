@@ -17,7 +17,7 @@
 set -e
 cd "$(dirname "$0")/.."
 
-VERSION="${1:-0.9.0}"
+VERSION="${1:-0.10.0}"
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 RAW_ARCH="${2:-$(uname -m)}"
 case "$RAW_ARCH" in

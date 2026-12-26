@@ -26,7 +26,7 @@ import { pickWheelSlice } from '../../ui/js/core/engage-core.js';
 
 const DEFAULT_PORT = 7777;
 const DEFAULT_MOCK_RATE = 0.5; // events per second
-export const APP_VERSION = '0.9.0';
+export const APP_VERSION = '0.10.0';
 
 /** Standard writable per-user data directory when running as a packaged app. */
 export function defaultPackagedDataDir(platform = process.platform, env = process.env, home = homedir()) {
@@ -222,14 +222,41 @@ async function main() {
   // In-memory live session ring buffer so newly opened windows (Creator Monitor,
   // refreshed tabs) immediately hydrate with recent chat, gifts, follows & stats!
   const RECENT_EVENTS_CAP = 80;
-  let liveStats = { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0 };
+  let liveStats = { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0, viewers: 0, peakViewers: 0 };
+  let liveStartedAt = null;
+  let liveBattle = null; // { active, status, competitors: [{ id, name, score }], updatedAt }
   let liveGiftTotals = new Map();
   let liveTopGifter = { user: null, total: 0 };
   let liveLatestFollower = null;
   let liveRecentEvents = []; // chronological (oldest -> newest)
 
+  function mergeBattle(prev, ev) {
+    const incoming = Array.isArray(ev.competitors) ? ev.competitors : [];
+    const prevList = (prev && Array.isArray(prev.competitors)) ? prev.competitors : [];
+    let merged;
+    if (incoming.length > 0) {
+      merged = incoming.map((c, idx) => {
+        const match = prevList.find((p) => p.id && p.id === c.id) || prevList[idx];
+        return {
+          id: String(c.id || idx),
+          name: c.name || (match && match.name) || `Host ${idx + 1}`,
+          score: Math.max(0, Math.floor(Number(c.score) || 0)),
+        };
+      });
+    } else {
+      merged = prevList.map((p) => ({ ...p }));
+    }
+    return {
+      active: Boolean(ev.active),
+      status: ev.status || (ev.active ? 'update' : 'end'),
+      competitors: merged,
+      updatedAt: Number(ev.ts) || Date.now(),
+    };
+  }
+
   function resetLiveSession() {
-    liveStats = { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0 };
+    liveStats = { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0, viewers: 0, peakViewers: 0 };
+    liveBattle = null;
     liveGiftTotals = new Map();
     liveTopGifter = { user: null, total: 0 };
     liveLatestFollower = null;
@@ -239,6 +266,16 @@ async function main() {
   function recordLiveEvent(ev) {
     if (!ev || typeof ev !== 'object' || ev.type === 'system') return;
     switch (ev.type) {
+      case 'viewers': {
+        const v = Math.max(0, Math.floor(Number(ev.count) || 0));
+        liveStats.viewers = v;
+        if (v > liveStats.peakViewers) liveStats.peakViewers = v;
+        return; // keep telemetry lightweight; don't crowd recent chat/gifts buffer
+      }
+      case 'battle': {
+        liveBattle = mergeBattle(liveBattle, ev);
+        return;
+      }
       case 'gift': {
         const d = Number(ev.diamonds) || 0;
         liveStats.diamonds += d;
@@ -261,6 +298,8 @@ async function main() {
       case 'comment':
         liveStats.comments += 1;
         break;
+      case 'envelope':
+        break;
       default:
         break;
     }
@@ -273,6 +312,8 @@ async function main() {
   function liveSessionSnapshot() {
     return {
       stats: { ...liveStats },
+      startedAt: liveStartedAt,
+      battle: liveBattle ? { ...liveBattle, competitors: liveBattle.competitors.map((c) => ({ ...c })) } : null,
       topGifter: { ...liveTopGifter },
       latestFollower: liveLatestFollower,
       recentEvents: liveRecentEvents.slice(),
@@ -539,6 +580,7 @@ async function main() {
     if (mode === 'mock') {
       currentMode = 'mock';
       sourceLabel = 'mock';
+      liveStartedAt = Date.now();
       log.close();
       log = makeLog(dataDir, 'mock');
       const mockSink = (ev) => {
@@ -558,6 +600,7 @@ async function main() {
     } else if (mode === 'tiktok') {
       if (!currentHandle) {
         currentMode = 'idle';
+        liveStartedAt = null;
         lastSourceError = 'Enter a TikTok handle first';
         announceSource('idle');
         return { ok: false, error: lastSourceError, status: statusSnapshot() };
@@ -575,10 +618,12 @@ async function main() {
           signApiKey: currentKey || undefined,
         });
         stopActiveSource = () => conn && typeof conn.disconnect === 'function' && conn.disconnect();
+        liveStartedAt = Date.now();
         announceSource('@' + currentHandle);
         console.log(`[source] connected to @${currentHandle} (room ${conn?.roomId ?? '?'})`);
       } catch (err) {
         currentMode = 'idle';
+        liveStartedAt = null;
         lastSourceError =
           `Could not connect to @${currentHandle}: ${err && err.message ? err.message : err}. ` +
           'Make sure the handle is LIVE right now (or switch to Mock Mode to rehearse).';
@@ -588,6 +633,7 @@ async function main() {
       }
     } else {
       currentMode = 'idle';
+      liveStartedAt = null;
       announceSource('idle');
       console.log('[source] switched to idle');
     }

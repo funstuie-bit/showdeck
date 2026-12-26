@@ -46,6 +46,12 @@ export const DEFAULT_STATE = {
     blockLinks: false,
     featuredAutoHideSec: 12,
   },
+  highlights: {
+    enabled: true,
+    questions: true,
+    keywords: [],
+    bigGiftDiamonds: 100,
+  },
   poll: { active: false, question: '', options: [], total: 0 },
   giveaway: { active: false, keyword: '!enter', gifterWeight: 2, entrantsCount: 0, entrants: [], winner: null },
   wheel: { slices: DEFAULT_WHEEL_SLICES, lastSpin: null },
@@ -133,6 +139,21 @@ export function sanitizeModeration(raw) {
     blockedWords: cleanList(r.blockedWords),
     blockLinks: Boolean(r.blockLinks),
     featuredAutoHideSec: Number.isFinite(hide) && hide >= 0 ? Math.min(300, Math.floor(hide)) : 12,
+  };
+}
+
+export function sanitizeHighlights(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const keywords = (Array.isArray(r.keywords) ? r.keywords : [])
+    .map((x) => String(x || '').trim().slice(0, 60))
+    .filter(Boolean)
+    .slice(0, 50);
+  const big = Number(r.bigGiftDiamonds);
+  return {
+    enabled: r.enabled !== false,
+    questions: r.questions !== false,
+    keywords,
+    bigGiftDiamonds: Number.isFinite(big) && big >= 1 ? Math.min(1_000_000, Math.floor(big)) : 100,
   };
 }
 
@@ -228,6 +249,7 @@ export function sanitizeState(raw) {
     featured: sanitizeFeatured(r.featured),
     producerCue: sanitizeProducerCue(r.producerCue),
     moderation: sanitizeModeration(r.moderation),
+    highlights: sanitizeHighlights(r.highlights),
     poll: r.poll && typeof r.poll === 'object' ? deepClone(r.poll) : deepClone(DEFAULT_STATE.poll),
     giveaway: r.giveaway && typeof r.giveaway === 'object' ? deepClone(r.giveaway) : deepClone(DEFAULT_STATE.giveaway),
     wheel: sanitizeWheel(r.wheel),
@@ -257,6 +279,7 @@ export function makeStateStore({ filePath } = {}) {
         goals: state.goals,
         games: state.games,
         moderation: state.moderation,
+        highlights: state.highlights,
         wheel: { slices: state.wheel.slices, lastSpin: null },
         timer: {
           running: false,
@@ -293,6 +316,7 @@ export function makeStateStore({ filePath } = {}) {
       }
       if ('games' in partial) state.games = sanitizeGames(partial.games);
       if ('moderation' in partial) state.moderation = sanitizeModeration({ ...state.moderation, ...partial.moderation });
+      if ('highlights' in partial) state.highlights = sanitizeHighlights({ ...state.highlights, ...partial.highlights });
       if ('poll' in partial && partial.poll && typeof partial.poll === 'object') {
         state.poll = deepClone(partial.poll);
       }
