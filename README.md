@@ -26,7 +26,7 @@
 * **macOS (Apple Silicon & Intel):** Download the `.dmg` from [**GitHub Releases**](https://github.com/funstuie-bit/showdeck/releases), drag **SHOWDECK.app** to **Applications**, and open it. *(Before Apple notarisation, right-click → Open on first launch.)* Runs inside a **native macOS desktop window** (no leftover browser tabs!) with a **`S.`** menu bar icon and multi-window pop-out **Creator Monitor** — closing the window or pressing `⌘Q` shuts everything down cleanly.
 * **Windows:** Download the `.zip` from [**GitHub Releases**](https://github.com/funstuie-bit/showdeck/releases), extract, and double-click **Start SHOWDECK.bat**.
 
-Once open, SHOWDECK starts cleanly in **Standby** — follow the built-in 5-minute walkthrough on the Launchpad (or [docs/TESTING-GUIDE.md](docs/TESTING-GUIDE.md)) to try **Demo Mode**, connect your **TikTok** `@handle`, **YouTube Live**, **Twitch**, **Kick**, or **OBS WebSocket**, or quit anytime from the **⏻ Quit SHOWDECK** button in the bottom-right bar. Want **Instagram Live, Facebook Live, or Rumble** chat too? Load the bundled [extension/](extension/README.md) folder in Chrome or Brave in 3 clicks.
+SHOWDECK opens in **Standby**. The Launchpad checklist stays in place as chat messages arrive. Follow the built-in 5-minute walkthrough on the Launchpad (or [docs/TESTING-GUIDE.md](docs/TESTING-GUIDE.md)) to try **Demo Mode**, connect your **TikTok** `@handle`, **YouTube Live**, **Twitch**, **Kick**, or **OBS WebSocket**, or quit anytime from the **⏻ Quit SHOWDECK** button in the bottom-right bar. Want **Instagram Live, Facebook Live, or Rumble** chat too? Load the bundled [extension/](extension/README.md) folder in Chrome or Brave in 3 clicks.
 
 <details>
 <summary><strong>Developers: Run from source, CLI flags, local ingest API, Homebrew &amp; packaging</strong></summary>
@@ -104,7 +104,7 @@ node --test bridge/tests/
 
 | Tool | What it does |
 | :--- | :--- |
-| **Launchpad** | Pre-stream checklist (Brand, Source, OBS, Rules), one-click Mock Mode, and recent session logs. Live chat keeps running without rebuilding the checklist for each message. |
+| **Launchpad** | Pre-stream checklist (Brand, Source, OBS, Rules), one-click Mock Mode, and recent session logs. |
 | **Brand Kit** | Channel name, tagline, logo, accent/text colours & 6 social handles — dynamically themes the studio and syncs live to OBS. |
 | **Overlay / Scene / Thumbnail** | Shared visual editor with 20 overlay presets, scene templates, live chroma/wall keying, 7 bundled creator fonts, corner resize handles, snap guides, text outline/shadow/pill FX, and 16:9 / 9:16 PNG export. |
 | **Live Panel (Producer Desk)** | Clean 4-tab workspace (**Producer Desk**, **Engage & Moderation**, **Rules & OBS**, **Connections & OBS**) with unified multi-platform feed (**TikTok LIVE**, **YouTube Live**, **Twitch**, **Kick**, Chrome/Brave relay for **Instagram/Facebook/Rumble**), live **Viewers**, **Stream Clock**, **TikTok PK Battle** tug-of-war bar & coin drops, chat search & auto-highlights, private **Producer → Creator Cues**, one-click comment spotlight & ban, Soundboard (`1–9`), Live Polls (`!vote`), Giveaways (`!enter`), GIF/WebM/MP4 media alerts, moderation, TTS, continuous rules engine, and **1-click Settings Backup & Restore** (`.json`). |
