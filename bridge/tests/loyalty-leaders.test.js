@@ -67,3 +67,51 @@ test('equal scores use raw fractional points, diamonds, local names and stable i
   result[0].points = -100;
   check(engine);
 });
+
+test('boundary swaps, equal names, zero-point gifts, and demotions restore the correct cutoffs', () => {
+  for (const cutoff of [50, 100]) {
+    const viewers = Array.from({ length: cutoff - 1 }, (_, i) => ({ user: 'v' + i, points: 1000 }));
+    // These names compare equal under localeCompare but are different Map keys.
+    viewers.push({ user: 'é', points: 299 }, { user: 'e\u0301', points: 300 });
+    const engine = makeLoyaltyEngine({ viewers, config: { pointsPerDiamond: 0 } });
+    function checkBoundary() {
+      for (const n of [cutoff - 1, cutoff, cutoff + 1, 100, 1]) check(engine, n);
+    }
+    checkBoundary();
+    engine.adjustPoints('é', 1);
+    checkBoundary();
+    engine.onEvent({ type: 'gift', user: 'e\u0301', diamonds: 1 });
+    checkBoundary();
+    engine.adjustPoints('visitor', 999.1);
+    checkBoundary();
+    engine.onEvent({ type: 'like', user: 'VISITOR', count: 10 });
+    checkBoundary();
+    engine.adjustPoints('visitor', -2000);
+    checkBoundary();
+    assert.ok(engine.redeem('e\u0301', 'hydrate').ok);
+    checkBoundary();
+  }
+});
+
+test('many changes between reads retain full-sort order at and around capacity', () => {
+  const engine = makeLoyaltyEngine();
+  for (const size of [99, 100, 101, 1000]) {
+    engine.resetViewers();
+    check(engine);
+    for (let i = 0; i < size; i++) engine.adjustPoints('user' + i, i);
+    check(engine);
+    for (let i = 0; i < size; i++) {
+      const user = 'USER' + i;
+      engine.onEvent({ type: 'like', user, count: 10 * (size - i) });
+      engine.onEvent({ type: 'gift', user, diamonds: i % 3 });
+      engine.onEvent({ type: 'comment', user, text: '!points', platform: 'kick' });
+    }
+    for (const n of [0, 1, 50, 100, 101, Infinity]) check(engine, n);
+    engine.setConfig({ enabled: false });
+    engine.onEvent({ type: 'subscribe', user: 'IGNORED' });
+    assert.equal(engine.snapshot().totalViewers, size);
+    engine.setConfig({ enabled: true });
+    engine.adjustPoints('user0', -1);
+    check(engine);
+  }
+});

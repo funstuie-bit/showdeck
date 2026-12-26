@@ -54,7 +54,7 @@ curl -X POST http://127.0.0.1:7777/api/ingest \
 node --test bridge/tests/
 ```
 
-**Benchmark live loyalty updates** with `node scripts/bench-loyalty.mjs` (Node 24+). This starts an isolated bridge with 1,000 to 100,000 synthetic viewers, measures status and like requests, and checks that every like delivers a leaderboard update. The bridge keeps up to 100 leaders in memory and rebuilds the list after a redemption or points deduction.
+**Benchmark live loyalty updates** with `node scripts/bench-loyalty.mjs` (Node 24+). This starts an isolated bridge with 1,000 to 100,000 synthetic viewers, measures status and like requests, and checks that every like delivers a leaderboard update. The bridge keeps up to 100 leaders in memory and rebuilds the list after a leader redeems a reward or loses points.
 
 **Build installers / Homebrew / Apple notarisation:**
 * Local macOS `.dmg`: `sh scripts/package.sh 0.10.0`
