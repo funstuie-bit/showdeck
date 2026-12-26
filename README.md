@@ -71,7 +71,7 @@ node --test bridge/tests/
   <tr>
     <td width="50%">
       <img src="docs/screenshots/creator-monitor.png" alt="Second-Screen Creator Monitor with Private Producer Cue"><br>
-      <sub><strong>Creator Monitor (2nd Screen)</strong> — distraction-free talent screen with huge chat, live stats, gifts rail, spotlighted comments &amp; private Producer Cues</sub>
+      <sub><strong>Creator Monitor (2nd Screen)</strong> — distraction-free talent screen with huge chat, live stats, gifts rail, spotlighted comments &amp; private Producer Cues. Dedicated monitor and OBS windows skip unused leaderboard updates to keep chat responsive.</sub>
     </td>
     <td width="50%">
       <img src="docs/screenshots/overlay-chat-poll.png" alt="Multi-Platform OBS Overlay with Live Chat, Poll & Giveaway"><br>

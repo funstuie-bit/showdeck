@@ -11,6 +11,7 @@ const BACKOFF_FIRST_MS = 1000;
 const BACKOFF_CAP_MS = 10000;
 
 let started = false;
+let wantsLoyalty = false;
 let socket = null;
 let retryTimer = null;
 let backoffMs = BACKOFF_FIRST_MS;
@@ -60,9 +61,10 @@ function connect() {
   clearTimeout(retryTimer);
   retryTimer = null;
 
+  const displayOnly = !wantsLoyalty;
   let ws;
   try {
-    ws = new WebSocket(liveUrl() + '?brand=on-change');
+    ws = new WebSocket(liveUrl() + '?brand=on-change' + (displayOnly ? '&loyalty=off' : ''));
   } catch {
     setStatus(listeners > 0 ? 'retrying' : 'offline');
     scheduleRetry();
@@ -71,6 +73,8 @@ function connect() {
   socket = ws;
 
   ws.onopen = () => {
+    // The studio may have started while this display socket was connecting.
+    if (displayOnly && wantsLoyalty) ws.send(JSON.stringify({ do: 'subscribe-loyalty' }));
     backoffMs = BACKOFF_FIRST_MS;
     setStatus('live');
   };
@@ -153,7 +157,13 @@ function connect() {
   };
 }
 
-export function startBridge() {
+export function startBridge({ loyalty = true } = {}) {
+  // The studio session stays active across tabs. Only dedicated displays
+  // can skip the leaderboard, including when reconnecting after a drop.
+  if (loyalty && !wantsLoyalty) {
+    wantsLoyalty = true;
+    if (socket && socket.readyState === WebSocket.OPEN) sendAction({ do: 'subscribe-loyalty' });
+  }
   started = true;
   if (socket || retryTimer) return;
   connect();

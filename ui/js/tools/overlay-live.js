@@ -795,7 +795,7 @@ registerTool('overlay-live', {
     ensureStyles();
     document.body.classList.add('obs-mode');
     wireChromeCleanup();
-    startBridge();
+    startBridge({ loyalty: false });
 
     const params = parseOverlayOptions(hashQuery());
     const isVertical = params.layout === 'vertical';
