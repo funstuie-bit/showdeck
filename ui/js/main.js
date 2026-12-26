@@ -52,7 +52,9 @@ async function render() {
   // Boot the persistent live session on any non-OBS route so the status pill
   // stays live and gift rules never stop firing when switching tabs.
   if (id !== 'overlay-live' && id !== 'monitor') {
-    initSession();
+    // Initialisation already fetches status. Refresh logs on later visits.
+    const started = initSession();
+    if (!started && id === 'home') refreshStatus();
   }
 
   let def = registry[id];
@@ -195,7 +197,9 @@ function wireGlobalShellControls() {
 
 applyStudioAccent(brandStore.get().accent);
 busOn('brand:changed', (b) => applyStudioAccent(b && b.accent));
-busOn('session:updated', updateOnAirBadge);
+busOn('session:updated', ({ kind }) => {
+  if (kind === 'meta' || kind === 'status') updateOnAirBadge();
+});
 
 // Keep footer pill in sync globally
 busOn('bridge-status', (st) => {
@@ -203,7 +207,18 @@ busOn('bridge-status', (st) => {
   const cls = st.state === 'live' ? 'ok' : st.state === 'retrying' ? 'warn' : 'err';
   emitStatus('bridge: ' + st.state + (st.source ? ' (' + st.source + ')' : ''), cls);
   updateOnAirBadge();
+  const note = document.getElementById('home-bridge-note');
+  if (note) updateHomeNote(note);
 });
+
+function updateHomeNote(note) {
+  const bst = getBridgeStatus();
+  const version = getState().meta.version;
+  note.textContent =
+    'Bridge: ' + (bst ? bst.state : 'checking...') +
+    (version ? ' · v' + version : '') +
+    ' · Loopback only (127.0.0.1)';
+}
 
 // -- Home Launchpad Dashboard ---------------------------------------------
 
@@ -324,7 +339,6 @@ registerTool('home', {
   group: 'HOME',
   mount(el) {
     ensureHomeStyles();
-    refreshStatus();
 
     const root = document.createElement('div');
     root.className = 'hm-root';
@@ -445,6 +459,7 @@ registerTool('home', {
     const foot = document.createElement('div');
     foot.className = 'hm-foot';
     const note = document.createElement('span');
+    note.id = 'home-bridge-note';
     note.className = 'lede';
     note.style.fontSize = '12.5px';
 
@@ -478,7 +493,6 @@ registerTool('home', {
     function renderDashboard() {
       const s = getState();
       const b = brandStore.get();
-      const bst = getBridgeStatus();
 
       const brandOk = Boolean(b.name && b.name.trim());
       const srcOk = s.meta.mode === 'tiktok' || s.meta.mode === 'mock';
@@ -558,15 +572,13 @@ registerTool('home', {
         }
       }
 
-      note.textContent =
-        'Bridge: ' + (bst ? bst.state : 'checking...') +
-        (s.meta.version ? ' · v' + s.meta.version : '') +
-        ' · Loopback only (127.0.0.1)';
+      updateHomeNote(note);
     }
 
-    const offS = busOn('session:updated', () => {
+    // Settings imports can replace rules. Chat and loyalty do not change this dashboard.
+    const offS = busOn('session:updated', ({ kind }) => {
       if (!root.isConnected) { offS(); return; }
-      renderDashboard();
+      if (['status', 'meta', 'obs', 'rules', 'state'].includes(kind)) renderDashboard();
     });
     const offB = busOn('brand:changed', () => {
       if (!root.isConnected) { offB(); return; }
