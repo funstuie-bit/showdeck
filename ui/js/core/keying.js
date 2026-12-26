@@ -89,7 +89,7 @@ export function keyChroma(img, key, t1 = 30, t2 = 60) {
 }
 
 /**
- * Plain-wall key: BFS flood fill from all four corner pixels (4-connected).
+ * Plain-wall key: scanline flood fill from all four corner pixels (4-connected).
  * Each corner seeds its own color; a pixel joins that corner's flood when
  * its RGB distance to that seed color is under `tolerance`. The union of
  * the four floods gets alpha 0.
@@ -114,37 +114,52 @@ export function floodFromCorners(img, tolerance) {
   if (n === 0) return { width: w, height: h, data: out };
   if (!(tolerance > 0)) return { width: w, height: h, data: out }; // nothing joins
 
-  const filled = new Uint8Array(n);      // 1 => in some corner's flood
-  const filledBy = new Uint8Array(n);    // bit c set => corner flood c reached it
+  const filledBy = new Uint8Array(n);    // one bit per distinct seed RGB, indexed by first corner
   const corners = [0, w - 1, (h - 1) * w, n - 1];
   const seeds = corners.map((idx) => [src[idx * 4], src[idx * 4 + 1], src[idx * 4 + 2]]);
 
+  // A seed can reach several disjoint runs on one row. Queue only those
+  // horizontal spans, marking them immediately so each gets queued once.
+  const limit = tolerance * tolerance;
+  const integerLimit = Number.isInteger(tolerance);
   for (let c = 0; c < 4; c++) {
-    const bit = 1 << c;
-    const seed = seeds[c];
-    const queue = [corners[c]];
-    filledBy[corners[c]] |= bit;
-    filled[corners[c]] = 1;
-    let head = 0;
-    while (head < queue.length) {
-      const cur = queue[head++];
-      const x = cur % w;
-      const y = (cur - x) / w;
-      // 4-connected neighbors; each joins when under tolerance of this seed
-      for (let k = 0; k < 4; k++) {
-        let nb = -1;
-        if (k === 0 && x > 0) nb = cur - 1;
-        if (k === 1 && x < w - 1) nb = cur + 1;
-        if (k === 2 && y > 0) nb = cur - w;
-        if (k === 3 && y < h - 1) nb = cur + w;
-        if (nb < 0 || (filledBy[nb] & bit)) continue;
-        const d = rgbDist([src[nb * 4], src[nb * 4 + 1], src[nb * 4 + 2]], seed);
-        if (d < tolerance) {
-          filledBy[nb] |= bit;
-          filled[nb] = 1;
-          queue.push(nb);
-        }
-      }
+    const [r, g, b] = seeds[c];
+    // Identical RGB seeds can share a bit. Disconnected regions still
+    // start a new flood, but a connected corner is already complete.
+    const bit = 1 << seeds.findIndex(([red, green, blue]) => r === red && g === green && b === blue);
+    if (filledBy[corners[c]] & bit) continue;
+    const spans = [];
+
+    function matches(i) {
+      if (filledBy[i] & bit) return false;
+      const o = i * 4;
+      const dr = src[o] - r, dg = src[o + 1] - g, db = src[o + 2] - b;
+      const d2 = dr * dr + dg * dg + db * db;
+      // Squared RGB distances are integers. Preserve Math.hypot rounding
+      // for ties and for callers using a fractional tolerance.
+      if (integerLimit && d2 !== limit) return d2 < limit;
+      return Math.hypot(dr, dg, db) < tolerance;
+    }
+
+    function fillRun(i) {
+      const start = i - i % w;
+      let left = i, right = i + 1;
+      while (left > start && matches(left - 1)) left--;
+      while (right < start + w && matches(right)) right++;
+      for (let j = left; j < right; j++) filledBy[j] |= bit;
+      spans.push(left, right);
+      return right;
+    }
+
+    function scan(left, right) {
+      for (let i = left; i < right;) i = matches(i) ? fillRun(i) : i + 1;
+    }
+
+    fillRun(corners[c]);
+    while (spans.length) {
+      const right = spans.pop(), left = spans.pop();
+      if (left >= w) scan(left - w, right - w);
+      if (right <= n - w) scan(left + w, right + w);
     }
   }
 
@@ -152,17 +167,17 @@ export function floodFromCorners(img, tolerance) {
   const t1 = tolerance;
   const t2 = tolerance * 2;
   for (let i = 0; i < n; i++) {
-    if (filled[i]) {
+    if (filledBy[i]) {
       out[i * 4 + 3] = 0;
       continue;
     }
     const x = i % w;
     const y = (i - x) / w;
     let adj = 0; // bitmask of corner floods touching this pixel
-    if (x > 0 && filled[i - 1]) adj |= filledBy[i - 1];
-    if (x < w - 1 && filled[i + 1]) adj |= filledBy[i + 1];
-    if (y > 0 && filled[i - w]) adj |= filledBy[i - w];
-    if (y < h - 1 && filled[i + w]) adj |= filledBy[i + w];
+    if (x > 0) adj |= filledBy[i - 1];
+    if (x < w - 1) adj |= filledBy[i + 1];
+    if (y > 0) adj |= filledBy[i - w];
+    if (y < h - 1) adj |= filledBy[i + w];
     if (!adj) continue; // not on the boundary — stays opaque
     let d = Infinity;
     for (let c = 0; c < 4; c++) {
