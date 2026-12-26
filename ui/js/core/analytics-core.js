@@ -118,6 +118,15 @@ export function parseSessionSummary(name, text) {
  * @param {Array<{ name: string, text: string }>} files
  */
 export function summarizeSessions(files = []) {
+  const aggregate = makeSessionAggregate();
+  for (const f of files) {
+    if (f?.name) aggregate.add(parseSessionSummary(f.name, f.text));
+  }
+  return aggregate.finish();
+}
+
+// Fold one parsed log at a time so large histories need not stay in memory.
+export function makeSessionAggregate() {
   const sessions = [];
   const totals = {
     streams: 0,
@@ -135,11 +144,9 @@ export function summarizeSessions(files = []) {
   const globalUsers = new Map();
   const byHour = new Array(24).fill(0);
 
-  for (const f of files) {
-    if (!f || !f.name) continue;
-    const s = parseSessionSummary(f.name, f.text);
+  function add(s) {
     const totalEvents = s.comments + s.follows + s.shares + s.subs + (s.diamonds > 0 ? 1 : 0) + (s.likes > 0 ? 1 : 0);
-    if (totalEvents === 0 && s.uniqueUsers === 0) continue;
+    if (totalEvents === 0 && s.uniqueUsers === 0) return;
 
     sessions.push({
       name: s.name,
@@ -183,24 +190,28 @@ export function summarizeSessions(files = []) {
     }
   }
 
-  sessions.sort((a, b) => b.startedAt - a.startedAt || b.name.localeCompare(a.name));
-  totals.uniqueUsers = globalUsers.size;
+  function finish() {
+    sessions.sort((a, b) => b.startedAt - a.startedAt || b.name.localeCompare(a.name));
+    totals.uniqueUsers = globalUsers.size;
 
-  const topGifters = Array.from(globalUsers.values())
-    .filter((u) => u.diamonds > 0)
-    .sort((a, b) => b.diamonds - a.diamonds)
-    .slice(0, 15);
+    const topGifters = Array.from(globalUsers.values())
+      .filter((u) => u.diamonds > 0)
+      .sort((a, b) => b.diamonds - a.diamonds)
+      .slice(0, 15);
 
-  const topChatters = Array.from(globalUsers.values())
-    .sort((a, b) => b.comments - a.comments || b.streams - a.streams)
-    .slice(0, 15);
+    const topChatters = Array.from(globalUsers.values())
+      .sort((a, b) => b.comments - a.comments || b.streams - a.streams)
+      .slice(0, 15);
 
-  return {
-    totals,
-    platforms: globalPlatforms,
-    byHour,
-    topGifters,
-    topChatters,
-    sessions: sessions.slice(0, 40),
-  };
+    return {
+      totals,
+      platforms: globalPlatforms,
+      byHour,
+      topGifters,
+      topChatters,
+      sessions: sessions.slice(0, 40),
+    };
+  }
+
+  return { add, finish };
 }
