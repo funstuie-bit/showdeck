@@ -7,7 +7,7 @@ import { readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { WebSocketServer } from 'ws';
 import { makeStateStore } from './state.js';
-import { summarizeSessions } from '../../ui/js/core/analytics-core.js';
+import { makeAnalyticsReader } from './analytics.js';
 
 /** The only host this server will ever listen on. */
 export const LOOPBACK_HOST = '127.0.0.1';
@@ -250,7 +250,11 @@ export async function start({
     return list;
   }
 
-  async function listSessions() {
+  function sessionVersion(st) {
+    return [st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs].join(':');
+  }
+
+  async function listSessions(withVersion = false) {
     if (!sessRoot || !existsSync(sessRoot)) return [];
     const entries = await readdir(sessRoot, { withFileTypes: true });
     const list = [];
@@ -258,7 +262,9 @@ export async function start({
       if (!ent.isFile() || !ent.name.endsWith('.jsonl')) continue;
       try {
         const st = await stat(join(sessRoot, ent.name));
-        list.push({ name: ent.name, size: st.size, mtime: st.mtimeMs });
+        const meta = { name: ent.name, size: st.size, mtime: st.mtimeMs };
+        if (withVersion) meta.version = sessionVersion(st);
+        list.push(meta);
       } catch {
         // skip unreadable file
       }
@@ -589,19 +595,14 @@ export async function start({
     res.end(payload);
   }
 
+  const readAnalytics = makeAnalyticsReader(name => readFile(join(sessRoot, name), 'utf8'), {
+    isCurrent: async (name, version) => sessionVersion(await stat(join(sessRoot, name))) === version,
+  });
+
   async function serveApiAnalytics(req, res) {
     if (req.method !== 'GET') return sendText(res, 405, 'method not allowed');
-    const sessList = await listSessions();
-    const files = [];
-    if (sessRoot && existsSync(sessRoot)) {
-      for (const meta of sessList.slice(0, 60)) {
-        try {
-          const text = await readFile(join(sessRoot, meta.name), 'utf8');
-          files.push({ name: meta.name, text });
-        } catch { /* skip unreadable */ }
-      }
-    }
-    return sendJson(res, 200, summarizeSessions(files));
+    const entries = await listSessions(true);
+    return sendJson(res, 200, await readAnalytics(entries));
   }
 
   async function serveApiLoyalty(req, res, sub) {
