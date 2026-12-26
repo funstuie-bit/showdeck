@@ -19,7 +19,6 @@ export function parseSessionSummary(name, text) {
   let comments = 0;
   let firstTs = Infinity;
   let lastTs = 0;
-  const users = new Set();
   const platforms = {};
   const minuteBuckets = new Map();
   const hourCounts = new Map();
@@ -49,7 +48,6 @@ export function parseSessionSummary(name, text) {
     const uKey = uName.toLowerCase();
     let uRec = null;
     if (uKey) {
-      users.add(uKey);
       uRec = userTotals.get(uKey);
       if (!uRec) {
         uRec = { user: uName, platform: plat, diamonds: 0, comments: 0, likes: 0, follows: 0 };
@@ -105,7 +103,7 @@ export function parseSessionSummary(name, text) {
     shares,
     subs,
     comments,
-    uniqueUsers: users.size,
+    uniqueUsers: userTotals.size,
     peakPerMin,
     platforms,
     hourCounts: Object.fromEntries(hourCounts),

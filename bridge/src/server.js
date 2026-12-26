@@ -250,6 +250,10 @@ export async function start({
     return list;
   }
 
+  function sessionVersion(st) {
+    return [st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs].join(':');
+  }
+
   async function listSessions(withVersion = false) {
     if (!sessRoot || !existsSync(sessRoot)) return [];
     const entries = await readdir(sessRoot, { withFileTypes: true });
@@ -259,7 +263,7 @@ export async function start({
       try {
         const st = await stat(join(sessRoot, ent.name));
         const meta = { name: ent.name, size: st.size, mtime: st.mtimeMs };
-        if (withVersion) meta.version = [st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs].join(':');
+        if (withVersion) meta.version = sessionVersion(st);
         list.push(meta);
       } catch {
         // skip unreadable file
@@ -591,7 +595,9 @@ export async function start({
     res.end(payload);
   }
 
-  const readAnalytics = makeAnalyticsReader(name => readFile(join(sessRoot, name), 'utf8'));
+  const readAnalytics = makeAnalyticsReader(name => readFile(join(sessRoot, name), 'utf8'), {
+    isCurrent: async (name, version) => sessionVersion(await stat(join(sessRoot, name))) === version,
+  });
 
   async function serveApiAnalytics(req, res) {
     if (req.method !== 'GET') return sendText(res, 405, 'method not allowed');
