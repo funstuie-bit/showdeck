@@ -270,7 +270,8 @@ export function makeStateStore({ filePath } = {}) {
     }
   }
 
-  function persist() {
+  let retrySave = false;
+  function persist(partial) {
     if (!filePath) return;
     try {
       const onDisk = {
@@ -293,15 +294,23 @@ export function makeStateStore({ filePath } = {}) {
         },
         tts: state.tts,
       };
+      // A vote, giveaway entry, featured message or cue only changes live state.
+      // Use the actual saved keys so a mixed patch still persists immediately.
+      if (partial && !retrySave && !Object.keys(onDisk).some(key => key in partial)) return;
       writeFileSync(filePath, JSON.stringify(onDisk, null, 2) + '\n', 'utf8');
+      retrySave = false;
     } catch {
-      // non-fatal disk write error
+      retrySave = true; // Retry on the next patch, including live updates.
     }
   }
 
   return {
     get() {
-      return deepClone(state);
+      // The sanitised logo is a string or null. Share that immutable value
+      // without serialising the entire data URL for every live snapshot.
+      const copy = deepClone({ ...state, brand: { ...state.brand, logo: null } });
+      copy.brand.logo = state.brand.logo;
+      return copy;
     },
     patch(partial) {
       if (!partial || typeof partial !== 'object') return this.get();
@@ -332,7 +341,7 @@ export function makeStateStore({ filePath } = {}) {
       if ('producerCue' in partial) {
         state.producerCue = partial.producerCue ? sanitizeProducerCue(partial.producerCue) : null;
       }
-      persist();
+      persist(partial);
       return this.get();
     },
     setFeatured(user, text, platform = '') {
