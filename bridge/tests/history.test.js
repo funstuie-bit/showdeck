@@ -80,3 +80,25 @@ test('a new push clears the redo stack', async () => {
   assert.deepEqual(h.getCurrent(), { v: 4 });
   assert.deepEqual(h.undo(), { v: 2 });
 });
+
+test('image history preserves source changes, arbitrary keys and nested metadata independently', async () => {
+  const h = await freshHistory();
+  const layers = JSON.parse('[{"type":"image","src":"old","__proto__":{"id":"safe"},"fx":{"list":[1]}},{"type":"image","src":null},{"type":"image","src":"third"}]');
+  const expected = JSON.parse(JSON.stringify(layers));
+  h.push(layers);
+  layers[0].fx.list.push(2);
+  layers[0].src = 'new';
+  layers[1].src = '';
+  layers.reverse();
+  h.push(layers);
+  const old = h.undo();
+  assert.deepEqual(old, expected);
+  assert.equal(Object.getPrototypeOf(old[0]), Object.prototype);
+  old[0].fx.list.pop();
+  old[0].src = 'other';
+  assert.deepEqual(h.getCurrent(), expected);
+  const next = h.redo();
+  assert.deepEqual(next, layers);
+  next[2].fx.list.pop();
+  assert.deepEqual(h.getCurrent(), layers);
+});
