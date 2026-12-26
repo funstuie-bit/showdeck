@@ -11,7 +11,7 @@ import * as brand from '../store/brand.js';
 import { on as busOn } from './bus.js';
 import { push as histPush, undo as histUndo, redo as histRedo } from './history.js';
 import { newLayer, sortLayers, cloneLayers, layerBox } from './layers.js';
-import { renderDOM } from './render-dom.js';
+import { renderDOM, setLayerGeometry } from './render-dom.js';
 import { exportPNG } from './render-canvas.js';
 
 const ICONS = { text: 'T', image: '\u25A3', bars: '\u25AC', rect: '\u25A2' };
@@ -405,21 +405,34 @@ export function mountLayerEditor(panel, opts) {
 
     const l = layers.find((x) => x.id === selId);
     if (!l) return;
-    const box = layerBox(l);
-    const corners = [
-      ['nw', box.x0, box.y0],
-      ['ne', box.x1, box.y0],
-      ['sw', box.x0, box.y1],
-      ['se', box.x1, box.y1],
-    ];
-    for (const [corner, fx, fy] of corners) {
+    for (const corner of ['nw', 'ne', 'sw', 'se']) {
       const h = el('div', 'ed-handle');
       h.dataset.corner = corner;
-      h.style.left = (fx * 100) + '%';
-      h.style.top = (fy * 100) + '%';
       h.addEventListener('pointerdown', (e) => startResize(e, l, corner));
       overlayLayer.appendChild(h);
     }
+    positionHandles(l);
+  }
+
+  function positionHandles(l) {
+    const box = layerBox(l);
+    for (const h of overlayLayer.querySelectorAll('.ed-handle')) {
+      const corner = h.dataset.corner;
+      h.style.left = ((corner[1] === 'w' ? box.x0 : box.x1) * 100) + '%';
+      h.style.top = ((corner[0] === 'n' ? box.y0 : box.y1) * 100) + '%';
+    }
+  }
+
+  // Geometry-only edits keep existing text, decoded images and controls alive.
+  function updateGeometry(l) {
+    const node = stage.querySelector('.sel');
+    if (node && node.dataset.layerId === l.id) {
+      setLayerGeometry(node, l);
+      positionHandles(l);
+    } else {
+      renderStage();
+    }
+    syncGeomSliders(l);
   }
 
   function showGuides(gx, gy) {
@@ -592,8 +605,10 @@ export function mountLayerEditor(panel, opts) {
   function syncGeomSliders(l) {
     for (const k of ['x', 'y', 'w', 'h']) {
       if (geomRefs[k]) {
-        geomRefs[k].input.value = String(l[k]);
-        geomRefs[k].val.textContent = fmt(l[k]);
+        const { input, val } = geomRefs[k];
+        if (input.valueAsNumber !== l[k]) input.value = String(l[k]);
+        const text = fmt(l[k]);
+        if (val.textContent !== text) val.textContent = text;
       }
     }
   }
@@ -683,7 +698,7 @@ export function mountLayerEditor(panel, opts) {
     const id = node.dataset.layerId;
     const l = layers.find((x) => x.id === id);
     if (!l) return;
-    select(id);
+    if (id !== selId) select(id);
     const { fx, fy } = stageFraction(e);
     drag = { id, startFx: fx, startFy: fy, origX: l.x, origY: l.y, moved: false };
     e.preventDefault();
@@ -724,8 +739,7 @@ export function mountLayerEditor(panel, opts) {
       }
       l.x = nx;
       l.y = ny;
-      renderStage();
-      syncGeomSliders(l);
+      updateGeometry(l);
       return;
     }
     if (resize) {
@@ -751,8 +765,7 @@ export function mountLayerEditor(panel, opts) {
       l.h = clamp01(ny1 - ny0);
       l.x = clamp01((nx0 + nx1) / 2);
       l.y = clamp01((ny0 + ny1) / 2);
-      renderStage();
-      syncGeomSliders(l);
+      updateGeometry(l);
     }
   });
 
@@ -780,8 +793,7 @@ export function mountLayerEditor(panel, opts) {
     const factor = e.deltaY < 0 ? WHEEL_FACTOR : 1 / WHEEL_FACTOR;
     l.w = Math.max(0.02, Math.min(1, l.w * factor));
     l.h = Math.max(0.01, Math.min(1, l.h * factor));
-    renderStage();
-    syncGeomSliders(l);
+    updateGeometry(l);
     clearTimeout(wheelTimer);
     wheelTimer = setTimeout(() => commit(), WHEEL_COMMIT_MS);
   }, { passive: false });
@@ -827,8 +839,7 @@ export function mountLayerEditor(panel, opts) {
       if (e.key === 'ArrowRight') l.x = clamp01(l.x + step);
       if (e.key === 'ArrowUp') l.y = clamp01(l.y - step);
       if (e.key === 'ArrowDown') l.y = clamp01(l.y + step);
-      renderStage();
-      syncGeomSliders(l);
+      updateGeometry(l);
       commit();
     }
   });

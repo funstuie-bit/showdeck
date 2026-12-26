@@ -2,6 +2,13 @@
 // supports optional text FX (outline stroke, drop shadow, backdrop pill).
 import { sortLayers, resolveText } from './layers.js';
 
+export function setLayerGeometry(el, l) {
+  el.style.left = ((l.x - l.w / 2) * 100) + '%';
+  el.style.top = ((l.y - l.h / 2) * 100) + '%';
+  el.style.width = (l.w * 100) + '%';
+  el.style.height = (l.h * 100) + '%';
+}
+
 export function renderDOM(layers, { w, h, brand }, container, { editable = false } = {}) {
   container.innerHTML = '';
   container.style.position = 'relative';
@@ -12,12 +19,9 @@ export function renderDOM(layers, { w, h, brand }, container, { editable = false
   for (const l of sortLayers(layers)) {
     const el = document.createElement('div');
     el.dataset.layerId = l.id;
+    setLayerGeometry(el, l);
     Object.assign(el.style, {
       position: 'absolute',
-      left: ((l.x - l.w / 2) * 100) + '%',
-      top: ((l.y - l.h / 2) * 100) + '%',
-      width: (l.w * 100) + '%',
-      height: (l.h * 100) + '%',
       transform: l.rot ? `rotate(${l.rot}deg)` : 'none',
       opacity: Math.max(0, Math.min(1, l.opacity ?? 1)),
       zIndex: (l.z ?? 0) + 1,
