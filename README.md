@@ -33,6 +33,8 @@ Once open, SHOWDECK starts cleanly in **Standby** — follow the built-in 5-minu
 
 <br>
 
+The editor shares unchanged images across its 100 undo states. To measure memory after 100 layer moves, run `node scripts/bench-history.cjs` with Playwright and Chromium installed.
+
 **Run from source (Node 20+ or Bun):**
 ```sh
 ./scripts/start.sh --mock

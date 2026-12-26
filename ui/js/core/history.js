@@ -7,7 +7,20 @@ const undoStack = []; // oldest ... newest
 const redoStack = []; // states undone, newest first
 
 function deepCopy(state) {
-  return state === undefined ? undefined : JSON.parse(JSON.stringify(state));
+  if (state === undefined) return undefined;
+  if (!Array.isArray(state)) return JSON.parse(JSON.stringify(state));
+
+  // Image data URLs are immutable. Keep them out of the JSON round trip so
+  // 100 edits share one image while every layer and nested setting is copied.
+  const images = [];
+  const metadata = state.map((layer, index) => {
+    if (layer?.type !== 'image' || typeof layer.src !== 'string') return layer;
+    images.push([index, layer.src]);
+    return { ...layer, src: null };
+  });
+  const copy = JSON.parse(JSON.stringify(metadata));
+  for (const [index, src] of images) copy[index].src = src;
+  return copy;
 }
 
 /**

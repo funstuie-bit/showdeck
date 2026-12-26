@@ -615,7 +615,7 @@ export function mountLayerEditor(panel, opts) {
 
   // ---- History & Mutations -----------------------------------------------
   function commit() {
-    histPush(cloneLayers(layers));
+    histPush(layers);
     if (typeof opts.onAfterChange === 'function') opts.onAfterChange(layers);
   }
   function applyHist(fn, label) {
