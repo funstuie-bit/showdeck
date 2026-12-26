@@ -93,8 +93,12 @@ registerTool('overlay', {
     ensureGalleryStyles();
 
     let galleryOpen = false;
+    function onEsc(e) {
+      if (e.key === 'Escape') closeGallery();
+    }
     function closeGallery() {
       if (!galleryOpen) return;
+      window.removeEventListener('keydown', onEsc);
       galleryOpen = false;
       const b = document.getElementById('ov-gallery');
       if (b) b.remove();
@@ -305,12 +309,9 @@ registerTool('overlay', {
       backdrop.appendChild(dialog);
       backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeGallery(); });
       document.body.appendChild(backdrop);
-      const onEsc = (e) => {
-        if (!galleryOpen) { window.removeEventListener('keydown', onEsc); return; }
-        if (e.key === 'Escape') { closeGallery(); window.removeEventListener('keydown', onEsc); }
-      };
       window.addEventListener('keydown', onEsc);
       closeBtn.focus();
     }
+    return ed.unmount;
   },
 });

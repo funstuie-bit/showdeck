@@ -41,6 +41,7 @@ function renderTodo(el) {
 }
 
 let renderSeq = 0;
+let unmount;
 
 async function render() {
   const panel = document.getElementById('panel');
@@ -68,9 +69,13 @@ async function render() {
     def = registry[id];
   }
 
+  // A mount may return a cleanup callback. Only the winning navigation
+  // releases the previous view, leaving the shared live session running.
+  if (typeof unmount === 'function') unmount();
+  unmount = undefined;
   panel.innerHTML = '';
   if (def && typeof def.mount === 'function') {
-    def.mount(panel);
+    unmount = def.mount(panel);
   } else {
     renderTodo(panel);
   }
@@ -585,6 +590,7 @@ registerTool('home', {
       renderDashboard();
     });
     renderDashboard();
+    return () => { offS(); offB(); };
   },
 });
 

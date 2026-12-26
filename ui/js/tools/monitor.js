@@ -1115,5 +1115,16 @@ registerTool('monitor', {
 
     renderPill();
     renderStats();
+
+    return () => {
+      clearInterval(clockTick);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('showdeck-float-changed', onFloatChanged);
+      offEv();
+      offHydrate();
+      offState();
+      offFeat();
+      offMeta();
+    };
   },
 });

@@ -369,5 +369,6 @@ registerTool('thumb', {
     }
 
     renderKeyControls();
+    return ed.unmount;
   },
 });
