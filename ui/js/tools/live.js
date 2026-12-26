@@ -2161,8 +2161,17 @@ registerTool('live', {
       }
     }
 
-    function renderFeed() {
-      feedList.replaceChildren();
+    let feedBrand = '';
+    let renderedHead;
+    function renderFeed(incoming) {
+      // A rule or poll can already have rendered this event before the final
+      // session notification. Filter, settings and hydration changes rebuild.
+      if (incoming && incoming === renderedHead) return;
+      renderedHead = s.feed[0];
+      if (!incoming) {
+        feedBrand = getBrand().name || (s.meta && s.meta.handle) || '';
+        feedList.replaceChildren();
+      }
       const visible = s.feed.filter((ev) => {
         if (feedFilter === 'chat' && ev.type !== 'comment') return false;
         if (feedFilter === 'main' && (ev.type === 'like' || ev.type === 'system')) return false;
@@ -2170,6 +2179,7 @@ registerTool('live', {
         return true;
       });
       if (visible.length === 0) {
+        feedList.replaceChildren();
         const empty = document.createElement('div');
         empty.className = 'live-muted';
         empty.textContent = feedQuery
@@ -2180,9 +2190,18 @@ registerTool('live', {
         feedList.appendChild(empty);
         return;
       }
-      const brandName = getBrand().name || (s.meta && s.meta.handle) || '';
-      for (const ev of visible) {
-        const hl = !ev._blocked ? classifyHighlight(ev, s.highlights, brandName) : { highlighted: false, reasons: [] };
+      if (incoming) {
+        // The session prepends events and trims the oldest. A filtered-out
+        // event can still evict a visible row at the tail of the feed.
+        const insert = visible[0] === incoming;
+        const keep = insert ? visible.length - 1 : visible.length;
+        while (feedList.childElementCount > keep) {
+          feedList.lastElementChild.remove();
+        }
+        if (!insert) return;
+      }
+      for (const ev of incoming ? [incoming] : visible) {
+        const hl = !ev._blocked ? classifyHighlight(ev, s.highlights, feedBrand) : { highlighted: false, reasons: [] };
         const hlClass = hl.reasons.includes('big-gift') || hl.reasons.includes('envelope')
           ? ' ev-hl-gold'
           : (hl.reasons.includes('keyword') ? ' ev-hl-kw' : (hl.reasons.includes('question') ? ' ev-hl-q' : ''));
@@ -2235,7 +2254,8 @@ registerTool('live', {
           appendHlPill(line);
           line.appendChild(document.createTextNode(feedLine(ev)));
         }
-        feedList.appendChild(line);
+        if (incoming) feedList.prepend(line);
+        else feedList.appendChild(line);
       }
     }
 
@@ -2281,6 +2301,23 @@ registerTool('live', {
       }
     }
 
+    function renderLoyalty() {
+      // Loyalty summary
+      const loy = s.loyalty || { totalViewers: 0, topViewers: [], recentRedemptions: [] };
+      const rewardsTxt = loy.config && loy.config.rewards
+        ? loy.config.rewards.map((r) => `!redeem ${r.id} (${r.cost})`).join(' · ')
+        : '!redeem hydrate (100) · !redeem spin (500)';
+      loySummary.textContent = `${loy.totalViewers || 0} tracked viewers · Chat commands: !points · ${rewardsTxt}`;
+      loyList.replaceChildren();
+      for (const v of (loy.topViewers || []).slice(0, 6)) {
+        const chip = document.createElement('span');
+        chip.className = 'live-chip';
+        chip.style.borderColor = v.rankColor || 'var(--border)';
+        chip.textContent = `${v.user} · ${v.points.toLocaleString()} pts (${v.rank})`;
+        loyList.appendChild(chip);
+      }
+    }
+
     function renderEngagement() {
       // Multi-platform badges
       const p = (s.meta && s.meta.platforms) || {};
@@ -2297,20 +2334,7 @@ registerTool('live', {
       ytBadge.className = 'live-badge' + (yt.state === 'connected' ? ' ok' : '');
       ytBtn.textContent = yt.state === 'connected' ? 'Leave YouTube' : 'Join YouTube';
 
-      // Loyalty summary
-      const loy = s.loyalty || { totalViewers: 0, topViewers: [], recentRedemptions: [] };
-      const rewardsTxt = loy.config && loy.config.rewards
-        ? loy.config.rewards.map((r) => `!redeem ${r.id} (${r.cost})`).join(' · ')
-        : '!redeem hydrate (100) · !redeem spin (500)';
-      loySummary.textContent = `${loy.totalViewers || 0} tracked viewers · Chat commands: !points · ${rewardsTxt}`;
-      loyList.replaceChildren();
-      for (const v of (loy.topViewers || []).slice(0, 6)) {
-        const chip = document.createElement('span');
-        chip.className = 'live-chip';
-        chip.style.borderColor = v.rankColor || 'var(--border)';
-        chip.textContent = `${v.user} · ${v.points.toLocaleString()} pts (${v.rank})`;
-        loyList.appendChild(chip);
-      }
+      renderLoyalty();
 
       // Poll live view
       pollLiveView.replaceChildren();
@@ -2555,8 +2579,16 @@ registerTool('live', {
       if (!root.isConnected) { offStatus(); return; }
       renderAll();
     });
-    const offSession = busOn('session:updated', ({ kind } = {}) => {
+    const offSession = busOn('session:updated', ({ kind, event } = {}) => {
       if (!root.isConnected) { offSession(); return; }
+      if (kind === 'loyalty') return renderLoyalty();
+      // Comments and likes only change their counter and the feed. Polls,
+      // rule actions and giveaways send their own session notifications.
+      if (kind === 'event' && (event.type === 'comment' || event.type === 'like')) {
+        if (event.type === 'comment') comments.v.textContent = s.stats.comments.toLocaleString();
+        else likes.v.textContent = s.stats.likes.toLocaleString();
+        return renderFeed(event);
+      }
       renderAll();
       if (kind === 'obs' || kind === 'sounds' || kind === 'media') renderThenList();
     });
