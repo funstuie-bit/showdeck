@@ -51,7 +51,7 @@ curl -X POST http://127.0.0.1:7777/api/ingest \
   -d '{"platform":"youtube","type":"comment","user":"sam","text":"hello from youtube!"}'
 ```
 
-**Run tests (172 unit & integration tests):**
+**Run unit & integration tests:**
 ```sh
 node --test bridge/tests/
 ```
