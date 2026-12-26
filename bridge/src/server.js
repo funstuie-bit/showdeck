@@ -753,11 +753,13 @@ export async function start({
   });
   const clients = new Set();
   const compactClients = new WeakSet();
+  const displays = new WeakSet();
 
   wss.on('connection', (ws, req) => {
     clients.add(ws);
     const query = new URLSearchParams(req.url.split('?')[1]);
     if (query.get('brand') === 'on-change') compactClients.add(ws);
+    if (query.get('loyalty') === 'off') displays.add(ws);
     // Immediately hydrate every newly connected client (including OBS browser
     // sources) with the latest synced state.
     ws.send(JSON.stringify({ type: 'state', state: store.get(), ts: Date.now() }));
@@ -766,6 +768,13 @@ export async function start({
       try {
         action = JSON.parse(typeof data === 'string' ? data : data.toString('utf8'));
       } catch {
+        return;
+      }
+      if (action?.do === 'subscribe-loyalty') {
+        // Navigation from a display into the studio keeps the event stream live.
+        if (displays.delete(ws) && loyaltyStore) {
+          ws.send(JSON.stringify({ type: 'loyalty-updated', loyalty: loyaltyStore.snapshot(50), ts: Date.now() }));
+        }
         return;
       }
       if (action && typeof action === 'object' && typeof onAction === 'function') {
@@ -784,6 +793,7 @@ export async function start({
     let sent = 0;
     for (const ws of clients) {
       if (ws.readyState === ws.OPEN) {
+        if (obj?.type === 'loyalty-updated' && displays.has(ws)) continue;
         if (compact && compactClients.has(ws)) ws.send(compactLine ??= JSON.stringify(compact));
         else ws.send(line ??= JSON.stringify(obj));
         sent++;

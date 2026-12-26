@@ -347,7 +347,7 @@ registerTool('monitor', {
     ensureStyles();
     document.body.classList.add('monitor-mode');
     wireCleanup();
-    startBridge();
+    startBridge({ loyalty: false });
 
     let brand = getBrand();
     let goalTarget = 5000;
