@@ -859,8 +859,15 @@ registerTool('monitor', {
     function pushChatItem(ev) {
       if (ev.type === 'comment' && !checkModeration(ev, moderation).allowed) return;
       chatBuffer.push(ev);
-      if (chatBuffer.length > MAX_CHAT_ROWS) chatBuffer.shift();
-      if (!matchesChatSearch(ev, searchQuery)) return;
+      // The oldest match can expire even when the new event is hidden by search.
+      if (chatBuffer.length > MAX_CHAT_ROWS) {
+        const expired = chatBuffer.shift();
+        if (searchQuery && matchesChatSearch(expired, searchQuery)) chatFeed.firstElementChild?.remove();
+      }
+      if (!matchesChatSearch(ev, searchQuery)) {
+        if (!chatFeed.firstElementChild) rebuildChatFeed();
+        return;
+      }
       if (chatEmpty.parentNode) chatEmpty.remove();
       chatFeed.appendChild(buildChatRow(ev));
       while (chatFeed.children.length > MAX_CHAT_ROWS) chatFeed.removeChild(chatFeed.firstChild);
@@ -884,7 +891,9 @@ registerTool('monitor', {
 
     function applyMeta(meta) {
       if (!meta) return;
+      const oldHandle = currentMeta.handle;
       currentMeta = { mode: meta.mode || 'idle', handle: meta.handle || '' };
+      if (!brand.name && oldHandle !== currentMeta.handle) rebuildChatFeed();
       if (meta.liveSession && 'startedAt' in meta.liveSession) {
         startedAt = meta.liveSession.startedAt;
       }
@@ -893,6 +902,10 @@ registerTool('monitor', {
 
     function applyRemoteState(st) {
       if (!st || typeof st !== 'object') return;
+      // Every goal or poll update carries a fresh copy of the highlight settings.
+      // Only these values affect how existing chat rows are drawn.
+      const previousBrand = brand;
+      const previousHighlights = highlights;
       if (st.brand) {
         brand = applyRemoteBrand(st.brand);
         chanEl.textContent = brand.name || 'CREATOR MONITOR';
@@ -900,8 +913,9 @@ registerTool('monitor', {
       if (st.goals && st.goals.diamonds) goalTarget = st.goals.diamonds;
       else if (st.goal && st.goal.target) goalTarget = st.goal.target;
       if (st.moderation) moderation = st.moderation;
-      if (st.highlights) {
-        highlights = st.highlights;
+      if (st.highlights) highlights = st.highlights;
+      if (brand.name !== previousBrand.name || brand.accent !== previousBrand.accent ||
+          JSON.stringify(highlights) !== JSON.stringify(previousHighlights)) {
         rebuildChatFeed();
       }
       if ('featured' in st) renderPinned(st.featured);
