@@ -13,7 +13,7 @@ function clone(v) {
  * Build a versioned, portable SHOWDECK settings backup object.
  */
 export function buildBackupPayload({
-  appVersion = '0.10.0',
+  appVersion = '0.11.0',
   brand = null,
   goals = null,
   games = null,
@@ -56,7 +56,7 @@ export function buildBackupPayload({
   return {
     format: BACKUP_FORMAT,
     schemaVersion: BACKUP_SCHEMA_VERSION,
-    appVersion: String(appVersion || '0.10.0'),
+    appVersion: String(appVersion || '0.11.0'),
     exportedAt: new Date().toISOString(),
     settings: {
       ...(brand && typeof brand === 'object' ? { brand: clone(brand) } : {}),

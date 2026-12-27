@@ -995,7 +995,7 @@ export function exportSettingsBackup() {
   } catch { /* ignore */ }
 
   const payload = buildBackupPayload({
-    appVersion: state.meta.version || '0.10.0',
+    appVersion: state.meta.version || '0.11.0',
     brand: brandStore.get(),
     goals: state.goals,
     games: state.games,
