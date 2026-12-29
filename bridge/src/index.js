@@ -27,7 +27,7 @@ import { mergeBattleState } from '../../ui/js/core/highlights-core.js';
 
 const DEFAULT_PORT = 7777;
 const DEFAULT_MOCK_RATE = 0.5; // events per second
-export const APP_VERSION = '0.11.0';
+export const APP_VERSION = '0.12.0';
 
 /** Standard writable per-user data directory when running as a packaged app. */
 export function defaultPackagedDataDir(platform = process.platform, env = process.env, home = homedir()) {
