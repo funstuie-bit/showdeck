@@ -6,11 +6,27 @@
 
 const MAX_PENDING = 8;
 
+export function isLoopbackTtsUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return false;
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    return h === '127.0.0.1' || h === 'localhost' || h === '::1' || h === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
 export function makeTts() {
   const synth = typeof window !== 'undefined' && window.speechSynthesis ? window.speechSynthesis : null;
   const queue = [];
   let speaking = false;
   let activeAudio = null;
+  let activeObjectUrl = null;
+  let activeAbort = null;
+  let generation = 0;
 
   function voices() {
     if (!synth) return [];
@@ -21,17 +37,36 @@ export function makeTts() {
     }
   }
 
-  function finish() {
+  function revokeActiveUrl() {
+    if (activeObjectUrl) {
+      try { URL.revokeObjectURL(activeObjectUrl); } catch { /* ignore */ }
+      activeObjectUrl = null;
+    }
+  }
+
+  function finish(myGen) {
+    if (myGen !== generation) return;
     speaking = false;
     activeAudio = null;
+    activeAbort = null;
+    revokeActiveUrl();
     pump();
   }
 
-  async function speakCustom(item) {
+  async function speakCustom(item, myGen) {
+    if (!isLoopbackTtsUrl(item.customUrl)) {
+      speakWebSpeech(item, myGen);
+      return;
+    }
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    activeAbort = ctrl;
+    let url = null;
     try {
       const res = await fetch(item.customUrl, {
         method: 'POST',
+        redirect: 'error',
         headers: { 'Content-Type': 'application/json' },
+        ...(ctrl ? { signal: ctrl.signal } : {}),
         body: JSON.stringify({
           input: item.text,
           text: item.text,
@@ -39,28 +74,36 @@ export function makeTts() {
           speed: item.rate,
         }),
       });
+      if (myGen !== generation) return;
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
+      if (myGen !== generation) return;
+      url = URL.createObjectURL(blob);
+      activeObjectUrl = url;
       const audio = new Audio(url);
       activeAudio = audio;
       audio.onended = () => {
-        URL.revokeObjectURL(url);
-        finish();
+        if (myGen !== generation) return;
+        finish(myGen);
       };
       audio.onerror = () => {
-        URL.revokeObjectURL(url);
-        speakWebSpeech(item);
+        if (myGen !== generation) return;
+        revokeActiveUrl();
+        activeAudio = null;
+        speakWebSpeech(item, myGen);
       };
       await audio.play();
     } catch {
-      speakWebSpeech(item);
+      if (url && activeObjectUrl === url) revokeActiveUrl();
+      if (myGen !== generation) return;
+      speakWebSpeech(item, myGen);
     }
   }
 
-  function speakWebSpeech(item) {
+  function speakWebSpeech(item, myGen) {
+    if (myGen !== generation) return;
     if (!synth || voices().length === 0) {
-      finish();
+      finish(myGen);
       return;
     }
     const utterance = new SpeechSynthesisUtterance(item.text);
@@ -68,8 +111,8 @@ export function makeTts() {
     utterance.pitch = item.pitch;
     const voice = synth.getVoices().find((v) => v.name === item.voiceName);
     if (voice) utterance.voice = voice;
-    utterance.onend = finish;
-    utterance.onerror = finish;
+    utterance.onend = () => finish(myGen);
+    utterance.onerror = () => finish(myGen);
     synth.speak(utterance);
   }
 
@@ -77,16 +120,17 @@ export function makeTts() {
     if (speaking || queue.length === 0) return;
     const item = queue.shift();
     speaking = true;
-    if (item.customUrl && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(item.customUrl)) {
-      speakCustom(item);
+    const myGen = generation;
+    if (item.customUrl && isLoopbackTtsUrl(item.customUrl)) {
+      speakCustom(item, myGen);
     } else {
-      speakWebSpeech(item);
+      speakWebSpeech(item, myGen);
     }
   }
 
   function speak(text, opts = {}) {
     const customUrl = typeof opts.customUrl === 'string' ? opts.customUrl.trim() : '';
-    const hasCustom = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(customUrl);
+    const hasCustom = isLoopbackTtsUrl(customUrl);
     if (!hasCustom && (!synth || voices().length === 0)) return 'no-voices';
     const maxChars = Number.isFinite(Number(opts.maxChars)) ? Math.max(20, Math.min(500, Math.floor(Number(opts.maxChars)))) : 200;
     const cleanText = String(text ?? '').trim().slice(0, maxChars);
@@ -107,13 +151,23 @@ export function makeTts() {
   }
 
   function clear() {
+    generation += 1;
     queue.length = 0;
     speaking = false;
+    if (activeAbort) {
+      try { activeAbort.abort(); } catch { /* ignore */ }
+      activeAbort = null;
+    }
     if (activeAudio) {
+      activeAudio.onended = null;
+      activeAudio.onerror = null;
       try { activeAudio.pause(); } catch { /* ignore */ }
       activeAudio = null;
     }
-    if (synth) synth.cancel();
+    revokeActiveUrl();
+    if (synth) {
+      try { synth.cancel(); } catch { /* ignore */ }
+    }
   }
 
   return { voices, speak, clear };

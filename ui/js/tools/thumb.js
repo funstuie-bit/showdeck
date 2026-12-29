@@ -110,7 +110,6 @@ registerTool('thumb', {
 
     const keyControls = document.createElement('div');
 
-    // Also add quick "+ Title text" button in left column
     const txtSec = document.createElement('div');
     txtSec.className = 'ed-section-label ed-gap-top';
     txtSec.textContent = 'TITLE & SHAPES';
@@ -218,6 +217,26 @@ registerTool('thumb', {
     function renderKeyControls() {
       keyControls.replaceChildren();
       if (key.mode === 'off') return;
+
+      const addRange = (label, field, min, max) => {
+        const r = document.createElement('div');
+        r.className = 'th-slider-row';
+        const l = document.createElement('label'); l.textContent = label;
+        const inp = document.createElement('input');
+        inp.type = 'range'; inp.min = String(min); inp.max = String(max); inp.value = String(key[field]);
+        const val = document.createElement('span'); val.className = 'th-val'; val.textContent = String(key[field]);
+        inp.addEventListener('input', () => {
+          key[field] = Number(inp.value);
+          val.textContent = String(key[field]);
+          applyKey();
+        });
+        inp.addEventListener('change', () => {
+          if (subject) ed.commit();
+        });
+        r.append(l, inp, val);
+        keyControls.appendChild(r);
+      };
+
       if (key.mode === 'chroma') {
         const row = document.createElement('div');
         row.className = 'th-key-row';
@@ -226,10 +245,18 @@ registerTool('thumb', {
         sw.style.background = rgbHex(key.rgb);
         const greenB = document.createElement('button');
         greenB.type = 'button'; greenB.className = 'ed-btn'; greenB.textContent = 'Green';
-        greenB.addEventListener('click', () => { key.rgb = [...GREEN_KEY]; renderKeyControls(); applyKey(); });
+        greenB.addEventListener('click', () => {
+          key.rgb = [...GREEN_KEY];
+          renderKeyControls();
+          if (subject) { applyKey(); ed.commit(); }
+        });
         const blueB = document.createElement('button');
         blueB.type = 'button'; blueB.className = 'ed-btn'; blueB.textContent = 'Blue';
-        blueB.addEventListener('click', () => { key.rgb = [...BLUE_KEY]; renderKeyControls(); applyKey(); });
+        blueB.addEventListener('click', () => {
+          key.rgb = [...BLUE_KEY];
+          renderKeyControls();
+          if (subject) { applyKey(); ed.commit(); }
+        });
         const pickB = document.createElement('button');
         pickB.type = 'button';
         pickB.className = 'ed-btn' + (armed ? ' active' : '');
@@ -242,37 +269,10 @@ registerTool('thumb', {
         row.append(sw, greenB, blueB, pickB);
         keyControls.appendChild(row);
 
-        const addRange = (label, field, min, max) => {
-          const r = document.createElement('div');
-          r.className = 'th-slider-row';
-          const l = document.createElement('label'); l.textContent = label;
-          const inp = document.createElement('input');
-          inp.type = 'range'; inp.min = String(min); inp.max = String(max); inp.value = String(key[field]);
-          const val = document.createElement('span'); val.className = 'th-val'; val.textContent = String(key[field]);
-          inp.addEventListener('input', () => {
-            key[field] = Number(inp.value);
-            val.textContent = String(key[field]);
-            applyKey();
-          });
-          r.append(l, inp, val);
-          keyControls.appendChild(r);
-        };
         addRange('t1', 't1', 0, 120);
         addRange('t2', 't2', 5, 160);
       } else if (key.mode === 'wall') {
-        const r = document.createElement('div');
-        r.className = 'th-slider-row';
-        const l = document.createElement('label'); l.textContent = 'tol';
-        const inp = document.createElement('input');
-        inp.type = 'range'; inp.min = '5'; inp.max = '140'; inp.value = String(key.tol);
-        const val = document.createElement('span'); val.className = 'th-val'; val.textContent = String(key.tol);
-        inp.addEventListener('input', () => {
-          key.tol = Number(inp.value);
-          val.textContent = String(key.tol);
-          applyKey();
-        });
-        r.append(l, inp, val);
-        keyControls.appendChild(r);
+        addRange('tol', 'tol', 5, 140);
       }
     }
 

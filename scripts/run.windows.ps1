@@ -4,7 +4,16 @@
 # in its own window using the Edge every Windows already ships with.
 
 $ErrorActionPreference = 'Stop'
-$appDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$parentDir = Split-Path -Parent $scriptDir
+if (Test-Path (Join-Path $scriptDir 'ui')) {
+    $appDir = $scriptDir
+} elseif ($parentDir -and (Test-Path (Join-Path $parentDir 'ui'))) {
+    $appDir = $parentDir
+} else {
+    Write-Host "Could not locate ui\ next to $scriptDir or $parentDir."
+    exit 1
+}
 $port    = 7777
 $appUrl  = "http://127.0.0.1:$port"
 
@@ -19,21 +28,21 @@ try {
 
 if (-not $bridgeUp) {
     # Prefer the single-file exe; fall back to Bun if only the source shipped.
-    # Fresh unzip, no showdeck.conf yet: boot the mock demo (same rule as the
-    # Mac SHOWDECK.app launcher) so the first run shows a live-feeling app.
-    # Renaming showdeck.conf.example to showdeck.conf takes over after that.
-    $bridgeArgs = @('--port', "$port")
-    if (-not (Test-Path (Join-Path $appDir 'showdeck.conf'))) {
-        $bridgeArgs = @('--mock') + $bridgeArgs
+    # Fresh installs start in Standby until you connect a stream or click Try Demo Mode.
+    $uiDir = Join-Path $appDir 'ui'
+    $bridgeArgs = @('--port', "$port", '--ui-dir', $uiDir)
+    $exe = Join-Path $appDir 'showdeck.exe'
+    if (-not (Test-Path $exe)) {
+        $exe = Join-Path $appDir 'showdeck-windows-x64.exe'
     }
-    $exe = Join-Path $appDir 'showdeck-windows-x64.exe'
+    $bridgeEntry = Join-Path $appDir 'bridge\src\index.js'
     if (Test-Path $exe) {
-        Start-Process -FilePath $exe -ArgumentList $bridgeArgs -WindowStyle Hidden
-    } elseif (Get-Command bun -ErrorAction SilentlyContinue) {
-        Start-Process -FilePath 'bun' -ArgumentList ('bridge/src/index.js ' + ($bridgeArgs -join ' ')) -WorkingDirectory $appDir -WindowStyle Hidden
+        Start-Process -FilePath $exe -ArgumentList $bridgeArgs -WorkingDirectory $appDir -WindowStyle Hidden
+    } elseif ((Test-Path $bridgeEntry) -and (Get-Command bun -ErrorAction SilentlyContinue)) {
+        Start-Process -FilePath 'bun' -ArgumentList (@($bridgeEntry) + $bridgeArgs) -WorkingDirectory $appDir -WindowStyle Hidden
     } else {
-        Write-Host 'No bridge executable and no Bun installed.'
-        Write-Host 'Unzip the full package (showdeck-windows-x64.exe should sit next to ui/), or install Bun from bun.sh.'
+        Write-Host 'No bridge executable and no Bun source runtime found.'
+        Write-Host 'Unzip the full package (showdeck.exe next to ui\), or run from a source checkout with Bun installed from bun.sh.'
         exit 1
     }
     # give the bridge a moment to bind

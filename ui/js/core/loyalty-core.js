@@ -25,6 +25,23 @@ export const DEFAULT_LOYALTY_CONFIG = {
   ],
 };
 
+export const MAX_REWARDS = 24;
+export const REWARD_ID_MAX = 28;
+export const SUPPORTED_REWARD_ACTIONS = ['alert', 'wheel', 'none'];
+const POINTS_PRECISION = 1_000_000;
+
+export function normalizeRewardId(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '')
+    .slice(0, REWARD_ID_MAX);
+}
+
+function roundPoints(n) {
+  return Math.round(Math.max(0, Number(n) || 0) * POINTS_PRECISION) / POINTS_PRECISION;
+}
+
 function clone(v) {
   return JSON.parse(JSON.stringify(v));
 }
@@ -47,24 +64,28 @@ export function sanitizeLoyaltyConfig(raw) {
         .sort((a, b) => a.minPoints - b.minPoints)
     : clone(DEFAULT_LOYALTY_CONFIG.ranks);
 
+  const seenIds = new Set();
   const rewards = Array.isArray(r.rewards)
     ? r.rewards
-        .filter((x) => x && typeof x === 'object' && String(x.id || x.name || '').trim())
-        .slice(0, 24)
-        .map((x) => {
-          const id = String(x.id || x.name)
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z0-9_-]+/g, '')
-            .slice(0, 28);
-          return {
-            id: id || 'reward',
+        .filter((x) => {
+          if (!x || typeof x !== 'object' || !String(x.id || x.name || '').trim()) return false;
+          if (x.action !== undefined && !SUPPORTED_REWARD_ACTIONS.includes(x.action)) return false;
+          return true;
+        })
+        .reduce((acc, x) => {
+          if (acc.length >= MAX_REWARDS) return acc;
+          const id = normalizeRewardId(x.id || x.name) || 'reward';
+          if (seenIds.has(id)) return acc;
+          seenIds.add(id);
+          acc.push({
+            id,
             name: String(x.name || x.id).trim().slice(0, 48),
             cost: Math.max(1, Math.floor(Number(x.cost) || 100)),
-            action: ['alert', 'wheel', 'sound', 'none'].includes(x.action) ? x.action : 'alert',
+            action: SUPPORTED_REWARD_ACTIONS.includes(x.action) ? x.action : 'alert',
             alertText: String(x.alertText || '{user} redeemed ' + (x.name || id) + '!').slice(0, 180),
-          };
-        })
+          });
+          return acc;
+        }, [])
     : clone(DEFAULT_LOYALTY_CONFIG.rewards);
 
   return {
@@ -109,7 +130,7 @@ export function makeLoyaltyEngine(initial = {}) {
       viewers.set(key, {
         user: String(v.user).trim().slice(0, 80),
         platform: String(v.platform || 'tiktok').slice(0, 24),
-        points: Math.max(0, Number(v.points) || 0),
+        points: roundPoints(v.points),
         messages: Math.max(0, Math.floor(Number(v.messages) || 0)),
         gifts: Math.max(0, Math.floor(Number(v.gifts) || 0)),
         diamonds: Math.max(0, Math.floor(Number(v.diamonds) || 0)),
@@ -147,7 +168,7 @@ export function makeLoyaltyEngine(initial = {}) {
   }
 
   function changePoints(v, delta) {
-    v.points = Math.max(0, v.points + delta);
+    v.points = roundPoints(v.points + delta);
     updateLeaders(v, delta);
   }
 
@@ -188,7 +209,7 @@ export function makeLoyaltyEngine(initial = {}) {
    * @returns {{ earned: number, redemption?: object, rankUp?: object, pointsQuery?: object }}
    */
   function onEvent(ev, now = Date.now()) {
-    const res = { earned: 0 };
+    const res = { earned: 0, changed: false };
     if (!config.enabled || !ev || typeof ev !== 'object') return res;
     if (ev.type === 'system') return res;
     const v = getOrCreate(ev.user, ev.platform || 'tiktok', now);
@@ -202,7 +223,10 @@ export function makeLoyaltyEngine(initial = {}) {
       const redeemM = text.match(/^!redeem\s+([a-z0-9_-]+)/i);
       if (redeemM) {
         const out = redeem(v.user, redeemM[1], now);
-        if (out.ok) res.redemption = out.redemption;
+        if (out.ok) {
+          res.redemption = out.redemption;
+          res.changed = true;
+        }
         return res;
       }
       if (/^!(points|rank)\b/i.test(text)) {
@@ -229,8 +253,11 @@ export function makeLoyaltyEngine(initial = {}) {
       res.earned = d * config.pointsPerDiamond;
     }
 
-    // A zero-point gift still changes the diamond tie-breaker.
-    if (res.earned > 0 || ev.type === 'gift') changePoints(v, res.earned);
+    // A zero-point gift still changes gift totals and the diamond tie-breaker.
+    if (res.earned > 0 || ev.type === 'gift') {
+      changePoints(v, res.earned);
+      res.changed = true;
+    }
     const nextRank = rankForPoints(Math.floor(v.points), config.ranks);
     if (nextRank.minPoints > prevRank.minPoints) {
       res.rankUp = { user: v.user, platform: v.platform, rank: nextRank.name, color: nextRank.color, points: Math.floor(v.points) };
@@ -253,6 +280,9 @@ export function makeLoyaltyEngine(initial = {}) {
       (r) => r.id.toLowerCase() === target || r.name.toLowerCase() === target
     );
     if (!reward) return { ok: false, error: 'Reward not found' };
+    if (!SUPPORTED_REWARD_ACTIONS.includes(reward.action)) {
+      return { ok: false, error: 'Unsupported reward action: ' + reward.action };
+    }
     if (!v || Math.floor(v.points) < reward.cost) {
       return { ok: false, error: 'Not enough points', needed: reward.cost, have: v ? Math.floor(v.points) : 0 };
     }
