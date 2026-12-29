@@ -2,6 +2,11 @@
 // Pure & testable when filePath is omitted.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  DEFAULT_WHEEL_SLICES as SHARED_WHEEL_SLICES,
+  makeSharedDefaults,
+  sanitizeWheelSlices,
+} from '../../ui/js/core/state-defaults.js';
 
 const FEATURED_USER_CAP = 80;
 const FEATURED_TEXT_CAP = 300;
@@ -24,14 +29,7 @@ export const DEFAULT_BRAND = {
   },
 };
 
-export const DEFAULT_WHEEL_SLICES = [
-  { label: 'Hydrate', weight: 2, color: '#38bdf8' },
-  { label: '10 Pushups', weight: 1, color: '#e63946' },
-  { label: 'Song Pick', weight: 2, color: '#3dd68c' },
-  { label: 'Shoutout', weight: 3, color: '#f5b942' },
-  { label: 'Voice FX 2m', weight: 1, color: '#a855f7' },
-  { label: 'Bonus Spin!', weight: 1, color: '#ec4899' },
-];
+export const DEFAULT_WHEEL_SLICES = SHARED_WHEEL_SLICES.map((s) => ({ ...s }));
 
 export const DEFAULT_STATE = {
   brand: DEFAULT_BRAND,
@@ -40,31 +38,8 @@ export const DEFAULT_STATE = {
   games: { game: 'none', likeGoal: 1000, board: 10 },
   featured: null,
   producerCue: null,
-  moderation: {
-    blockedUsers: [],
-    blockedWords: [],
-    blockLinks: false,
-    featuredAutoHideSec: 12,
-  },
-  highlights: {
-    enabled: true,
-    questions: true,
-    keywords: [],
-    bigGiftDiamonds: 100,
-  },
-  poll: { active: false, question: '', options: [], total: 0 },
-  giveaway: { active: false, keyword: '!enter', gifterWeight: 2, entrantsCount: 0, entrants: [], winner: null },
+  ...makeSharedDefaults(),
   wheel: { slices: DEFAULT_WHEEL_SLICES, lastSpin: null },
-  timer: {
-    running: false,
-    remainingSec: 1800,
-    endsAt: null,
-    label: 'SUBATHON TIMER',
-    secPerFollow: 30,
-    secPerSub: 300,
-    secPerDiamond: 1,
-    lastBump: null,
-  },
   tts: {
     enabled: true,
     voiceName: '',
@@ -159,20 +134,8 @@ export function sanitizeHighlights(raw) {
 
 export function sanitizeWheel(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
-  const slices = Array.isArray(r.slices) && r.slices.length > 0
-    ? r.slices
-        .filter((s) => s && typeof s === 'object' && String(s.label || '').trim())
-        .slice(0, 16)
-        .map((s, idx) => ({
-          label: String(s.label).trim().slice(0, 40),
-          weight: Math.max(0.1, Math.min(100, Number(s.weight) || 1)),
-          color: typeof s.color === 'string' && /^#[0-9a-f]{6}$/i.test(s.color)
-            ? s.color
-            : DEFAULT_WHEEL_SLICES[idx % DEFAULT_WHEEL_SLICES.length].color,
-        }))
-    : deepClone(DEFAULT_WHEEL_SLICES);
   return {
-    slices: slices.length ? slices : deepClone(DEFAULT_WHEEL_SLICES),
+    slices: sanitizeWheelSlices(r.slices),
     lastSpin: r.lastSpin && typeof r.lastSpin === 'object' ? deepClone(r.lastSpin) : null,
   };
 }
@@ -180,13 +143,16 @@ export function sanitizeWheel(raw) {
 export function sanitizeTimer(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const num = (v, def, min = 0) => {
+    if (v === null || v === undefined || v === '') return def;
     const n = Number(v);
     return Number.isFinite(n) && n >= min ? n : def;
   };
   return {
     running: Boolean(r.running),
     remainingSec: Math.max(0, Math.floor(num(r.remainingSec, 1800))),
-    endsAt: Number.isFinite(Number(r.endsAt)) ? Number(r.endsAt) : null,
+    endsAt: r.endsAt !== null && r.endsAt !== undefined && r.endsAt !== '' && Number.isFinite(Number(r.endsAt))
+      ? Number(r.endsAt)
+      : null,
     label: String(r.label || 'SUBATHON TIMER').slice(0, 50),
     secPerFollow: num(r.secPerFollow, 30),
     secPerSub: num(r.secPerSub, 300),
@@ -195,21 +161,33 @@ export function sanitizeTimer(raw) {
   };
 }
 
+export function isLoopbackHttpUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return false;
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    return h === '127.0.0.1' || h === 'localhost' || h === '::1' || h === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
 export function sanitizeTts(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const clamp = (v, lo, hi, def) => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def;
   };
+  const url = typeof r.customUrl === 'string' ? r.customUrl.trim() : '';
   return {
     enabled: r.enabled !== false,
     voiceName: typeof r.voiceName === 'string' ? r.voiceName.slice(0, 120) : '',
     rate: clamp(r.rate, 0.5, 2.0, 1),
     pitch: clamp(r.pitch, 0.5, 2.0, 1),
     maxChars: Math.floor(clamp(r.maxChars, 20, 500, 180)),
-    customUrl: typeof r.customUrl === 'string' && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(r.customUrl.trim())
-      ? r.customUrl.trim().slice(0, 200)
-      : '',
+    customUrl: isLoopbackHttpUrl(url) ? url.slice(0, 200) : '',
   };
 }
 

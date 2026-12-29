@@ -49,8 +49,6 @@ export function assertLoopback(host) {
   }
 }
 
-const FEATURED_USER_CAP = 80;
-const FEATURED_TEXT_CAP = 300;
 const FEATURED_BODY_CAP = 64 * 1024;
 const STATE_BODY_CAP = 512 * 1024;
 const SOUND_BODY_CAP = 5 * 1024 * 1024; // 5 MiB max per custom sound file
@@ -83,26 +81,17 @@ export function ingestOriginAllowed(req) {
   return false;
 }
 
-/**
- * One featured comment in memory. Pure — no sockets, no HTTP — so node
- * tests drive it directly; start() uses stateStore for the live server.
- */
-export function makeFeaturedStore() {
-  let featured = null;
+/** Normalize an ingested external event payload into the internal schema. */
+export function normalizeIngestEvent(body) {
   return {
-    set(user, text) {
-      featured = {
-        user: String(user ?? '').slice(0, FEATURED_USER_CAP),
-        text: String(text ?? '').slice(0, FEATURED_TEXT_CAP),
-        ts: Date.now(),
-      };
-    },
-    get() {
-      return featured ? { ...featured } : null;
-    },
-    reset() {
-      featured = null;
-    },
+    type: String(body.type || 'comment').slice(0, 32),
+    platform: String(body.platform || 'custom').toLowerCase().slice(0, 24),
+    user: String(body.user || 'viewer').slice(0, 80),
+    ...(typeof body.text === 'string' ? { text: body.text.slice(0, 400) } : {}),
+    ...(typeof body.gift === 'string' ? { gift: body.gift.slice(0, 80) } : {}),
+    ...(Number.isFinite(Number(body.diamonds)) ? { diamonds: Number(body.diamonds) } : {}),
+    ...(Number.isFinite(Number(body.count)) ? { count: Number(body.count) } : {}),
+    ts: Date.now(),
   };
 }
 
@@ -138,6 +127,28 @@ async function readBody(req, capBytes) {
   return (await readBodyBuf(req, capBytes)).toString('utf8');
 }
 
+async function readJsonObject(req, res, capBytes) {
+  let raw;
+  try {
+    raw = await readBody(req, capBytes);
+  } catch {
+    sendText(res, 413, 'payload too large');
+    return null;
+  }
+  let body;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    sendText(res, 400, 'bad request');
+    return null;
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    sendText(res, 400, 'bad request');
+    return null;
+  }
+  return body;
+}
+
 function sendJson(res, statusCode, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(statusCode, {
@@ -153,11 +164,10 @@ function sendText(res, statusCode, text) {
   res.end(text);
 }
 
-/** Sanitize a custom sound filename: safe lowercase slug + allowed audio extension. */
-export function sanitizeSoundFilename(rawName) {
+function sanitizeAssetFilename(rawName, allowedTypes) {
   const s = String(rawName || '').trim();
   const ext = extname(s).toLowerCase();
-  if (!AUDIO_CONTENT_TYPES[ext]) return null;
+  if (!allowedTypes[ext]) return null;
   const stem = s.slice(0, -ext.length)
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-')
@@ -167,19 +177,16 @@ export function sanitizeSoundFilename(rawName) {
   return { filename: stem + ext, id: stem, ext };
 }
 
+/** Sanitize a custom sound filename: safe lowercase slug + allowed audio extension. */
+export function sanitizeSoundFilename(rawName) {
+  return sanitizeAssetFilename(rawName, AUDIO_CONTENT_TYPES);
+}
+
 /** Sanitize a custom alert media filename (GIF, PNG, WebP, JPG, WebM, MP4). */
 export function sanitizeMediaFilename(rawName) {
-  const s = String(rawName || '').trim();
-  const ext = extname(s).toLowerCase();
-  if (!MEDIA_CONTENT_TYPES[ext]) return null;
-  const stem = s.slice(0, -ext.length)
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48);
-  if (!stem) return null;
-  const kind = ext === '.webm' || ext === '.mp4' ? 'video' : 'image';
-  return { filename: stem + ext, id: stem, ext, kind };
+  const base = sanitizeAssetFilename(rawName, MEDIA_CONTENT_TYPES);
+  if (!base) return null;
+  return { ...base, kind: base.ext === '.webm' || base.ext === '.mp4' ? 'video' : 'image' };
 }
 
 /**
@@ -273,14 +280,11 @@ export async function start({
     return list.slice(0, 30);
   }
 
-  async function serveStatic(req, res) {
+  async function serveStatic(req, res, pathname) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       return sendText(res, 405, 'method not allowed');
     }
-    let pathname;
-    try {
-      pathname = decodeURIComponent(new URL(req.url, `http://${host}:${port}`).pathname);
-    } catch {
+    if (pathname === null) {
       return sendText(res, 400, 'bad request');
     }
     const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
@@ -320,21 +324,8 @@ export async function start({
     }
     if (req.method === 'POST') {
       if (!originAllowed(req)) return sendText(res, 403, 'forbidden origin');
-      let raw;
-      try {
-        raw = await readBody(req, FEATURED_BODY_CAP);
-      } catch {
-        return sendText(res, 413, 'payload too large');
-      }
-      let body;
-      try {
-        body = JSON.parse(raw);
-      } catch {
-        return sendText(res, 400, 'bad request');
-      }
-      if (!body || typeof body !== 'object' || Array.isArray(body)) {
-        return sendText(res, 400, 'bad request');
-      }
+      const body = await readJsonObject(req, res, FEATURED_BODY_CAP);
+      if (!body) return;
       if (body.clear) {
         store.clearFeatured();
         broadcast({ type: 'featured', item: null, ts: Date.now() });
@@ -355,21 +346,8 @@ export async function start({
     }
     if (req.method === 'POST') {
       if (!originAllowed(req)) return sendText(res, 403, 'forbidden origin');
-      let raw;
-      try {
-        raw = await readBody(req, STATE_BODY_CAP);
-      } catch {
-        return sendText(res, 413, 'payload too large');
-      }
-      let body;
-      try {
-        body = JSON.parse(raw);
-      } catch {
-        return sendText(res, 400, 'bad request');
-      }
-      if (!body || typeof body !== 'object' || Array.isArray(body)) {
-        return sendText(res, 400, 'bad request');
-      }
+      const body = await readJsonObject(req, res, STATE_BODY_CAP);
+      if (!body) return;
       const next = store.patch(body);
       const frame = { type: 'state', state: next, ts: Date.now() };
       // All clients receive a full snapshot on connection and on every brand
@@ -385,71 +363,99 @@ export async function start({
     return sendText(res, 405, 'method not allowed');
   }
 
-  async function serveSoundStatic(req, res, filename) {
-    if (!soundRoot) return sendText(res, 404, 'not found');
+  async function serveAssetStatic(req, res, filename, { root, sanitize, types }) {
+    if (!root) return sendText(res, 404, 'not found');
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, 'method not allowed');
-    const safe = sanitizeSoundFilename(filename);
+    const safe = sanitize(filename);
     if (!safe) return sendText(res, 404, 'not found');
-    const filePath = resolve(join(soundRoot, safe.filename));
-    if (!filePath.startsWith(soundRoot + sep)) return sendText(res, 404, 'not found');
+    const filePath = resolve(join(root, safe.filename));
+    if (!filePath.startsWith(root + sep)) return sendText(res, 404, 'not found');
     let body;
     try {
       body = await readFile(filePath);
     } catch {
       return sendText(res, 404, 'not found');
     }
-    res.writeHead(200, {
-      'content-type': AUDIO_CONTENT_TYPES[safe.ext],
-      'content-length': body.length,
-    });
+    res.writeHead(200, { 'content-type': types[safe.ext], 'content-length': body.length });
     res.end(req.method === 'HEAD' ? undefined : body);
   }
 
-  async function serveApiSounds(req, res, rest) {
-    if (!soundRoot) return sendJson(res, 200, { sounds: [] });
+  async function serveAssetApi(req, res, rest, opts) {
+    const { root, key, list, sanitize, nameHeader, invalidMsg, capBytes, tooLargeMsg, emptyMsg, eventType, urlPrefix } = opts;
+    if (!root) return sendJson(res, 200, { [key]: [] });
     if (req.method === 'GET' && !rest) {
-      return sendJson(res, 200, { sounds: await listSounds() });
+      return sendJson(res, 200, { [key]: await list() });
     }
     if (req.method === 'POST' && !rest) {
       if (!originAllowed(req) || !hasShowdeckHeader(req)) return sendText(res, 403, 'forbidden');
-      const rawName = req.headers['x-sound-name'] || '';
-      const safe = sanitizeSoundFilename(rawName);
-      if (!safe) return sendText(res, 400, 'invalid sound filename (allowed: .mp3, .wav, .ogg, .m4a, .webm)');
+      const safe = sanitize(req.headers[nameHeader] || '');
+      if (!safe) return sendText(res, 400, invalidMsg);
       let buf;
       try {
-        buf = await readBodyBuf(req, SOUND_BODY_CAP);
+        buf = await readBodyBuf(req, capBytes);
       } catch {
-        return sendText(res, 413, 'sound file too large (max 5 MiB)');
+        return sendText(res, 413, tooLargeMsg);
       }
-      if (!buf.length) return sendText(res, 400, 'empty sound file');
-      mkdirSync(soundRoot, { recursive: true });
-      const filePath = resolve(join(soundRoot, safe.filename));
-      if (!filePath.startsWith(soundRoot + sep)) return sendText(res, 400, 'invalid path');
+      if (!buf.length) return sendText(res, 400, emptyMsg);
+      mkdirSync(root, { recursive: true });
+      const filePath = resolve(join(root, safe.filename));
+      if (!filePath.startsWith(root + sep)) return sendText(res, 400, 'invalid path');
       await writeFile(filePath, buf);
-      const sounds = await listSounds();
-      broadcast({ type: 'sounds-changed', sounds, ts: Date.now() });
-      return sendJson(res, 200, {
-        added: { id: safe.id, filename: safe.filename, url: '/sounds/' + encodeURIComponent(safe.filename) },
-        sounds,
-      });
+      const items = await list();
+      broadcast({ type: eventType, [key]: items, ts: Date.now() });
+      const added = {
+        id: safe.id,
+        filename: safe.filename,
+        ...(safe.kind ? { kind: safe.kind } : {}),
+        url: urlPrefix + encodeURIComponent(safe.filename),
+      };
+      return sendJson(res, 200, { added, [key]: items });
     }
     if (req.method === 'DELETE' && rest) {
       if (!originAllowed(req) || !hasShowdeckHeader(req)) return sendText(res, 403, 'forbidden');
-      const safe = sanitizeSoundFilename(rest);
+      const safe = sanitize(rest);
       if (!safe) return sendText(res, 404, 'not found');
-      const filePath = resolve(join(soundRoot, safe.filename));
-      if (!filePath.startsWith(soundRoot + sep)) return sendText(res, 404, 'not found');
+      const filePath = resolve(join(root, safe.filename));
+      if (!filePath.startsWith(root + sep)) return sendText(res, 404, 'not found');
       try {
         await unlink(filePath);
       } catch {
         return sendText(res, 404, 'not found');
       }
-      const sounds = await listSounds();
-      broadcast({ type: 'sounds-changed', sounds, ts: Date.now() });
-      return sendJson(res, 200, { sounds });
+      const items = await list();
+      broadcast({ type: eventType, [key]: items, ts: Date.now() });
+      return sendJson(res, 200, { [key]: items });
     }
     return sendText(res, 405, 'method not allowed');
   }
+
+  const SOUND_API_OPTS = {
+    root: soundRoot,
+    key: 'sounds',
+    list: listSounds,
+    sanitize: sanitizeSoundFilename,
+    nameHeader: 'x-sound-name',
+    invalidMsg: 'invalid sound filename (allowed: .mp3, .wav, .ogg, .m4a, .webm)',
+    capBytes: SOUND_BODY_CAP,
+    tooLargeMsg: 'sound file too large (max 5 MiB)',
+    emptyMsg: 'empty sound file',
+    eventType: 'sounds-changed',
+    urlPrefix: '/sounds/',
+  };
+
+  const MEDIA_API_OPTS = {
+    root: mediaRoot,
+    key: 'media',
+    list: listMedia,
+    sanitize: sanitizeMediaFilename,
+    nameHeader: 'x-media-name',
+    invalidMsg: 'invalid media filename (allowed: .gif, .png, .webp, .jpg, .webm, .mp4)',
+    capBytes: MEDIA_BODY_CAP,
+    tooLargeMsg: 'media file too large (max 15 MiB)',
+    emptyMsg: 'empty media file',
+    eventType: 'media-changed',
+    urlPrefix: '/media/',
+  };
 
   async function serveApiSessions(req, res, rest) {
     if (req.method !== 'GET') return sendText(res, 405, 'method not allowed');
@@ -473,77 +479,6 @@ export async function start({
     }
   }
 
-  async function serveMediaStatic(req, res, filename) {
-    if (!mediaRoot) return sendText(res, 404, 'not found');
-    if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, 'method not allowed');
-    const safe = sanitizeMediaFilename(filename);
-    if (!safe) return sendText(res, 404, 'not found');
-    const filePath = resolve(join(mediaRoot, safe.filename));
-    if (!filePath.startsWith(mediaRoot + sep)) return sendText(res, 404, 'not found');
-    let body;
-    try {
-      body = await readFile(filePath);
-    } catch {
-      return sendText(res, 404, 'not found');
-    }
-    res.writeHead(200, {
-      'content-type': MEDIA_CONTENT_TYPES[safe.ext],
-      'content-length': body.length,
-    });
-    res.end(req.method === 'HEAD' ? undefined : body);
-  }
-
-  async function serveApiMedia(req, res, rest) {
-    if (!mediaRoot) return sendJson(res, 200, { media: [] });
-    if (req.method === 'GET' && !rest) {
-      return sendJson(res, 200, { media: await listMedia() });
-    }
-    if (req.method === 'POST' && !rest) {
-      if (!originAllowed(req) || !hasShowdeckHeader(req)) return sendText(res, 403, 'forbidden');
-      const rawName = req.headers['x-media-name'] || '';
-      const safe = sanitizeMediaFilename(rawName);
-      if (!safe) return sendText(res, 400, 'invalid media filename (allowed: .gif, .png, .webp, .jpg, .webm, .mp4)');
-      let buf;
-      try {
-        buf = await readBodyBuf(req, MEDIA_BODY_CAP);
-      } catch {
-        return sendText(res, 413, 'media file too large (max 15 MiB)');
-      }
-      if (!buf.length) return sendText(res, 400, 'empty media file');
-      mkdirSync(mediaRoot, { recursive: true });
-      const filePath = resolve(join(mediaRoot, safe.filename));
-      if (!filePath.startsWith(mediaRoot + sep)) return sendText(res, 400, 'invalid path');
-      await writeFile(filePath, buf);
-      const media = await listMedia();
-      broadcast({ type: 'media-changed', media, ts: Date.now() });
-      return sendJson(res, 200, {
-        added: {
-          id: safe.id,
-          filename: safe.filename,
-          kind: safe.kind,
-          url: '/media/' + encodeURIComponent(safe.filename),
-        },
-        media,
-      });
-    }
-    if (req.method === 'DELETE' && rest) {
-      if (!originAllowed(req) || !hasShowdeckHeader(req)) return sendText(res, 403, 'forbidden');
-      const safe = sanitizeMediaFilename(rest);
-      if (!safe) return sendText(res, 404, 'not found');
-      const filePath = resolve(join(mediaRoot, safe.filename));
-      if (!filePath.startsWith(mediaRoot + sep)) return sendText(res, 404, 'not found');
-      try {
-        await unlink(filePath);
-      } catch {
-        return sendText(res, 404, 'not found');
-      }
-      const media = await listMedia();
-      broadcast({ type: 'media-changed', media, ts: Date.now() });
-      return sendJson(res, 200, { media });
-    }
-    return sendText(res, 405, 'method not allowed');
-  }
-
   async function serveApiIngest(req, res) {
     const reqOrigin = req.headers && req.headers.origin;
     if (req.method === 'OPTIONS') {
@@ -562,34 +497,12 @@ export async function start({
     }
     if (req.method !== 'POST') return sendText(res, 405, 'method not allowed');
     if (!ingestOriginAllowed(req)) return sendText(res, 403, 'forbidden origin');
-    let raw;
-    try {
-      raw = await readBody(req, FEATURED_BODY_CAP);
-    } catch {
-      return sendText(res, 413, 'payload too large');
-    }
-    let body;
-    try {
-      body = JSON.parse(raw);
-    } catch {
-      return sendText(res, 400, 'bad request');
-    }
-    if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      return sendText(res, 400, 'bad request');
-    }
+    const body = await readJsonObject(req, res, FEATURED_BODY_CAP);
+    if (!body) return;
     const ev = typeof onIngest === 'function'
       ? await onIngest(body)
       : (() => {
-          const fallback = {
-            type: String(body.type || 'comment').slice(0, 32),
-            platform: String(body.platform || 'custom').toLowerCase().slice(0, 24),
-            user: String(body.user || 'viewer').slice(0, 80),
-            text: typeof body.text === 'string' ? body.text.slice(0, 400) : undefined,
-            gift: typeof body.gift === 'string' ? body.gift.slice(0, 80) : undefined,
-            diamonds: Number.isFinite(Number(body.diamonds)) ? Number(body.diamonds) : undefined,
-            count: Number.isFinite(Number(body.count)) ? Number(body.count) : undefined,
-            ts: Date.now(),
-          };
+          const fallback = normalizeIngestEvent(body);
           broadcast(fallback);
           return fallback;
         })();
@@ -685,7 +598,7 @@ export async function start({
     try {
       pathname = decodeURIComponent(new URL(req.url, `http://${host}:${port}`).pathname);
     } catch {
-      // serveStatic re-parses and answers 400 itself.
+      // Malformed URL falls through to serveStatic, which returns 400 after method check.
     }
 
     if (pathname === '/shutdown') {
@@ -700,10 +613,12 @@ export async function start({
     if (pathname === '/state') return serveState(req, res);
     if (pathname === '/api/status') {
       if (req.method !== 'GET') return sendText(res, 405, 'method not allowed');
+      const [sounds, media, sessions] = await Promise.all([
+        listSounds(),
+        listMedia(),
+        listSessions(),
+      ]);
       const info = typeof onStatus === 'function' ? await onStatus() : {};
-      const sounds = await listSounds();
-      const media = await listMedia();
-      const sessions = await listSessions();
       const loyalty = loyaltyStore ? loyaltyStore.snapshot(50) : null;
       return sendJson(res, 200, { ...info, sounds, media, sessions, loyalty, state: store.get() });
     }
@@ -716,25 +631,33 @@ export async function start({
     if (pathname && pathname.startsWith('/api/loyalty/')) {
       return serveApiLoyalty(req, res, pathname.slice('/api/loyalty/'.length));
     }
-    if (pathname === '/api/sounds') return serveApiSounds(req, res, '');
+    if (pathname === '/api/sounds') return serveAssetApi(req, res, '', SOUND_API_OPTS);
     if (pathname && pathname.startsWith('/api/sounds/')) {
-      return serveApiSounds(req, res, pathname.slice('/api/sounds/'.length));
+      return serveAssetApi(req, res, pathname.slice('/api/sounds/'.length), SOUND_API_OPTS);
     }
     if (pathname && pathname.startsWith('/sounds/')) {
-      return serveSoundStatic(req, res, pathname.slice('/sounds/'.length));
+      return serveAssetStatic(req, res, pathname.slice('/sounds/'.length), {
+        root: soundRoot,
+        sanitize: sanitizeSoundFilename,
+        types: AUDIO_CONTENT_TYPES,
+      });
     }
-    if (pathname === '/api/media') return serveApiMedia(req, res, '');
+    if (pathname === '/api/media') return serveAssetApi(req, res, '', MEDIA_API_OPTS);
     if (pathname && pathname.startsWith('/api/media/')) {
-      return serveApiMedia(req, res, pathname.slice('/api/media/'.length));
+      return serveAssetApi(req, res, pathname.slice('/api/media/'.length), MEDIA_API_OPTS);
     }
     if (pathname && pathname.startsWith('/media/')) {
-      return serveMediaStatic(req, res, pathname.slice('/media/'.length));
+      return serveAssetStatic(req, res, pathname.slice('/media/'.length), {
+        root: mediaRoot,
+        sanitize: sanitizeMediaFilename,
+        types: MEDIA_CONTENT_TYPES,
+      });
     }
     if (pathname === '/api/sessions') return serveApiSessions(req, res, '');
     if (pathname && pathname.startsWith('/api/sessions/')) {
       return serveApiSessions(req, res, pathname.slice('/api/sessions/'.length));
     }
-    return serveStatic(req, res);
+    return serveStatic(req, res, pathname);
   }
 
   const httpServer = createServer((req, res) => {

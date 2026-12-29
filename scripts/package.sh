@@ -6,8 +6,8 @@
 #
 # Examples:
 #   sh scripts/package.sh 0.4.0              # native arch for this machine
-#   sh scripts/package.sh 0.4.0 arm64        # macOS Apple Silicon .dmg + .zip
-#   sh scripts/package.sh 0.4.0 x64          # macOS Intel .dmg + .zip
+#   sh scripts/package.sh 0.4.0 arm64        # macOS Apple Silicon .dmg
+#   sh scripts/package.sh 0.4.0 x64          # macOS Intel .dmg
 #
 # Optional Apple Developer signing & notarization (macOS):
 #   APPLE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
@@ -61,8 +61,8 @@ if [ "$OS" = "darwin" ]; then
     cp assets/SHOWDECK.icns "$APP/Contents/Resources/SHOWDECK.icns"
   fi
 
-  # Compile native macOS Cocoa launcher (stops Dock bounce, clicking Dock opens
-  # browser, adds Menu Bar S. icon, and Cmd+Q / Dock Quit cleanly stops bridge).
+  # Compile native macOS Cocoa + WKWebView launcher (focuses main window on Dock
+  # click, adds Menu Bar S. icon, and Cmd+Q / Dock Quit cleanly stops bridge).
   if [ "$ARCH" = "arm64" ]; then
     CLANG_ARCH="arm64"
   else
