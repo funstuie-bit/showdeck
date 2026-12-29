@@ -1,4 +1,3 @@
-// SHOWDECK mock event source (Phase 1).
 // Emits plausible internal-schema events forever — no TikTok credentials needed.
 
 const COMMENTS = [

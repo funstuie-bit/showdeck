@@ -1,21 +1,19 @@
-// Featured-comment store tests (Phase C, task C3). makeFeaturedStore() is a
-// pure in-memory store exported from bridge/src/server.js — no sockets, no
-// HTTP — so node drives it directly. The /featured routes on the loopback
-// bridge are a thin shell over this store.
+// Featured-comment tests against the live state store (makeStateStore), which
+// backs the /featured HTTP routes in bridge/src/server.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeFeaturedStore } from '../src/server.js';
+import { makeStateStore } from '../src/state.js';
 
-test('get() before any set() returns null', () => {
-  const store = makeFeaturedStore();
-  assert.equal(store.get(), null);
+test('getFeatured() before any setFeatured() returns null', () => {
+  const store = makeStateStore();
+  assert.equal(store.getFeatured(), null);
 });
 
-test('set/get round trip returns the stored user and text with an ms-epoch ts', () => {
-  const store = makeFeaturedStore();
+test('setFeatured/getFeatured round trip returns the stored user and text with an ms-epoch ts', () => {
+  const store = makeStateStore();
   const before = Date.now();
-  store.set('sam', 'nice stream!');
-  const got = store.get();
+  store.setFeatured('sam', 'nice stream!');
+  const got = store.getFeatured();
   const after = Date.now();
   assert.equal(got.user, 'sam');
   assert.equal(got.text, 'nice stream!');
@@ -24,47 +22,45 @@ test('set/get round trip returns the stored user and text with an ms-epoch ts', 
 });
 
 test('text is clamped to 300 characters', () => {
-  const store = makeFeaturedStore();
+  const store = makeStateStore();
   const long = 'x'.repeat(301);
-  store.set('sam', long);
-  assert.equal(store.get().text.length, 300);
-  assert.equal(store.get().text, long.slice(0, 300));
+  store.setFeatured('sam', long);
+  assert.equal(store.getFeatured().text, long.slice(0, 300));
 });
 
 test('user is clamped to 80 characters', () => {
-  const store = makeFeaturedStore();
+  const store = makeStateStore();
   const longName = 'u'.repeat(81);
-  store.set(longName, 'hi');
-  assert.equal(store.get().user.length, 80);
-  assert.equal(store.get().user, longName.slice(0, 80));
+  store.setFeatured(longName, 'hi');
+  assert.equal(store.getFeatured().user, longName.slice(0, 80));
 });
 
-test('set overwrites: the store holds a single object', () => {
-  const store = makeFeaturedStore();
-  store.set('sam', 'first');
-  store.set('kim', 'second');
-  const got = store.get();
+test('setFeatured overwrites: the store holds a single object', () => {
+  const store = makeStateStore();
+  store.setFeatured('sam', 'first');
+  store.setFeatured('kim', 'second');
+  const got = store.getFeatured();
   assert.equal(got.user, 'kim');
   assert.equal(got.text, 'second');
 });
 
-test('reset() clears the store back to null', () => {
-  const store = makeFeaturedStore();
-  store.set('sam', 'bye');
-  store.reset();
-  assert.equal(store.get(), null);
+test('clearFeatured() clears the store back to null', () => {
+  const store = makeStateStore();
+  store.setFeatured('sam', 'bye');
+  store.clearFeatured();
+  assert.equal(store.getFeatured(), null);
 });
 
-test('each makeFeaturedStore() is an independent instance', () => {
-  const a = makeFeaturedStore();
-  const b = makeFeaturedStore();
-  a.set('sam', 'only in a');
-  assert.equal(b.get(), null);
+test('each makeStateStore() has an independent featured slot', () => {
+  const a = makeStateStore();
+  const b = makeStateStore();
+  a.setFeatured('sam', 'only in a');
+  assert.equal(b.getFeatured(), null);
 });
 
-test('get() returns a defensive copy, not the stored object', () => {
-  const store = makeFeaturedStore();
-  store.set('sam', 'hi');
-  store.get().user = 'hacked';
-  assert.equal(store.get().user, 'sam');
+test('getFeatured() returns a defensive copy, not the stored object', () => {
+  const store = makeStateStore();
+  store.setFeatured('sam', 'hi');
+  store.getFeatured().user = 'hacked';
+  assert.equal(store.getFeatured().user, 'sam');
 });

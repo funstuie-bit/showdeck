@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { spawn } from 'node:child_process';
-import { LOOPBACK_HOST, start } from './server.js';
+import { LOOPBACK_HOST, normalizeIngestEvent, start } from './server.js';
 import { makeLog } from './log.js';
 import { startMock } from './mock.js';
 import { makeStateStore } from './state.js';
@@ -334,10 +334,6 @@ async function main() {
         break;
       case 'comment':
         liveStats.comments += 1;
-        break;
-      case 'envelope':
-        break;
-      default:
         break;
     }
     liveRecentEvents.push(ev);
@@ -702,16 +698,7 @@ async function main() {
       return configurePlatform(body || {});
     },
     onIngest(body) {
-      const ev = {
-        type: String(body.type || 'comment').slice(0, 32),
-        platform: String(body.platform || 'custom').toLowerCase().slice(0, 24),
-        user: String(body.user || 'viewer').slice(0, 80),
-        ...(typeof body.text === 'string' ? { text: body.text.slice(0, 400) } : {}),
-        ...(typeof body.gift === 'string' ? { gift: body.gift.slice(0, 80) } : {}),
-        ...(Number.isFinite(Number(body.diamonds)) ? { diamonds: Number(body.diamonds) } : {}),
-        ...(Number.isFinite(Number(body.count)) ? { count: Number(body.count) } : {}),
-        ts: Date.now(),
-      };
+      const ev = normalizeIngestEvent(body);
       emitLiveEvent(ev);
       return ev;
     },
@@ -735,7 +722,6 @@ async function main() {
       return { ok: res.ok, obs: res.status };
     },
     onAction(action) {
-      if (!action || typeof action !== 'object') return;
       if (action.do === 'obs') {
         const scene = typeof action.scene === 'string' ? action.scene : '';
         if (!scene) return;
