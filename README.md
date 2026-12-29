@@ -61,7 +61,7 @@ node --test bridge/tests/
 * **Analytics cache (`node scripts/bench-analytics.mjs`), Gift Drop (`bench-giftdrop.mjs`), wall keying (`bench-wall.mjs`), and browser UI benchmarks (`bench-feed.cjs`, `bench-highlights.cjs`, `bench-editor.cjs`, `bench-history.cjs`, `bench-clips.cjs`, `bench-navigation.cjs`, `bench-launchpad.mjs`, `bench-reward.mjs`):** verify incremental DOM updates, shared undo image buffers, and zero listener/timer leaks when switching tools.
 
 **Build installers / Homebrew / Apple notarisation:**
-* Local macOS `.dmg`: `sh scripts/package.sh 0.12.0`
+* Local macOS `.dmg`: `sh scripts/package.sh 0.12.1`
 * Automated cross-platform releases: push a `v*` tag (`.github/workflows/release.yml`)
 * Homebrew Cask & Apple Developer signing guide: [docs/INSTALL-AND-SIGNING.md](docs/INSTALL-AND-SIGNING.md)
 

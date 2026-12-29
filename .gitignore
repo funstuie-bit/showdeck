@@ -8,6 +8,12 @@ dist/
 # user settings: showdeck.conf can hold an EulerStream API key.
 showdeck.conf
 
+# local agent instructions & private workflow notes (keep outside tracked repo)
+CLAUDE.md
+AGENTS.md
+.claude/
+*.local.md
+
 # safety check report artifact
 showdeck-safety-report.html
 

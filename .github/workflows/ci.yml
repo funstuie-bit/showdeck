@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-privacy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install bridge dependencies
+        working-directory: bridge
+        run: npm ci --ignore-scripts || npm install --ignore-scripts
+      - name: Syntax check JavaScript
+        run: find bridge/src ui/js extension -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: Run unit and integration tests
+        run: node --test bridge/tests/
+      - name: Run privacy and hygiene guard
+        run: node scripts/check-privacy.mjs

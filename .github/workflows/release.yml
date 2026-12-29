@@ -7,15 +7,26 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 0.12.0)'
+        description: 'Release version (e.g. 0.12.1)'
         required: true
-        default: '0.12.0'
+        default: '0.12.1'
 
 permissions:
   contents: write
 
 jobs:
+  verify-privacy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run privacy and hygiene guard
+        run: node scripts/check-privacy.mjs
+
   build-macos:
+    needs: [verify-privacy]
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
@@ -35,6 +46,7 @@ jobs:
           path: dist/*.dmg
 
   build-windows:
+    needs: [verify-privacy]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -69,6 +81,7 @@ jobs:
           path: dist/*.zip
 
   build-linux:
+    needs: [verify-privacy]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

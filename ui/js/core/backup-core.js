@@ -34,7 +34,7 @@ function isValidRuleRow(r) {
  * Build a versioned, portable SHOWDECK settings backup object.
  */
 export function buildBackupPayload({
-  appVersion = '0.12.0',
+  appVersion = '0.12.1',
   brand = null,
   goals = null,
   games = null,
@@ -77,7 +77,7 @@ export function buildBackupPayload({
   return {
     format: BACKUP_FORMAT,
     schemaVersion: BACKUP_SCHEMA_VERSION,
-    appVersion: String(appVersion || '0.12.0'),
+    appVersion: String(appVersion || '0.12.1'),
     exportedAt: new Date().toISOString(),
     settings: {
       ...(brand && typeof brand === 'object' ? { brand: clone(brand) } : {}),

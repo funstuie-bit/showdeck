@@ -1,12 +1,12 @@
 # SHOWDECK — 5-Minute Producer & Creator Test Script
 
-Follow these steps to test SHOWDECK **v0.12.0** as a **Stream Producer / Admin** running a live show with a second-screen (or pinned floating) **Creator Monitor**.
+Follow these steps to test SHOWDECK **v0.12.1** as a **Stream Producer / Admin** running a live show with a second-screen (or pinned floating) **Creator Monitor**.
 
 ---
 
 ## 1. Install & Open (Native Mac App)
 
-1. Download **`SHOWDECK-0.12.0-macos-arm64.dmg`** (Apple Silicon) or **`x64.dmg`** (Intel) from [GitHub Releases](https://github.com/funstuie-bit/showdeck/releases).
+1. Download **`SHOWDECK-0.12.1-macos-arm64.dmg`** (Apple Silicon) or **`x64.dmg`** (Intel) from [GitHub Releases](https://github.com/funstuie-bit/showdeck/releases).
 2. Drag **SHOWDECK.app** into **Applications** (replace the older version) and open it *(right-click → Open on first launch)*.
 3. **Check:**
    - Opens inside its own **native macOS window** with the bright **Slate Studio** theme (toggle **`☀ Light` / `☾ Slate`** anytime in the sidebar).

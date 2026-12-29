@@ -17,7 +17,7 @@
 set -e
 cd "$(dirname "$0")/.."
 
-VERSION="${1:-0.12.0}"
+VERSION="${1:-0.12.1}"
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 RAW_ARCH="${2:-$(uname -m)}"
 case "$RAW_ARCH" in
@@ -56,6 +56,9 @@ if [ "$OS" = "darwin" ]; then
 
   # Bundle the entire UI INSIDE the .app so dragging it to /Applications works!
   rsync -a --exclude '.DS_Store' ui/ "$APP/Contents/Resources/ui/"
+  if command -v node >/dev/null 2>&1 && [ -f scripts/check-privacy.mjs ]; then
+    node scripts/check-privacy.mjs --dir "$APP/Contents/Resources/ui"
+  fi
 
   if [ -f assets/SHOWDECK.icns ]; then
     cp assets/SHOWDECK.icns "$APP/Contents/Resources/SHOWDECK.icns"
@@ -157,6 +160,9 @@ fi
 
 # -- Linux tarball -----------------------------------------------------------
 rsync -a --exclude '.DS_Store' ui/ "$STAGE/ui/"
+if command -v node >/dev/null 2>&1 && [ -f scripts/check-privacy.mjs ]; then
+  node scripts/check-privacy.mjs --dir "$STAGE/ui"
+fi
 cat > "$STAGE/run-showdeck.sh" <<RUN
 #!/bin/sh
 DIR="\$(cd "\$(dirname "\$0")" && pwd)"
