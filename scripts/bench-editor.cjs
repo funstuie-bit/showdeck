@@ -3,6 +3,7 @@
 const { chromium } = require('playwright');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const { installStaticRoutes } = require('./bench-static-route.cjs');
 
 async function run(browser) {
   const cpu = Number(process.env.CPU || 1);
@@ -13,14 +14,7 @@ async function run(browser) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu });
   const ui = path.resolve('ui');
-  await page.routeWebSocket('**/events*', () => {});
-  await page.route('**/*', route => {
-    const { pathname } = new URL(route.request().url());
-    if (pathname.startsWith('/api/')) return route.fulfill({ json: {} });
-    const file = path.resolve(ui, '.' + (pathname === '/' ? '/index.html' : pathname));
-    if (!file.startsWith(ui + path.sep)) return route.abort();
-    return route.fulfill({ path: file });
-  });
+  await installStaticRoutes(page, ui);
   await page.goto('http://127.0.0.1:7777/#/scene');
   await page.waitForSelector('.ed-stage');
   const logo = process.env.LOGO
