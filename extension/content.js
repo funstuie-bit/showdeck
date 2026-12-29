@@ -7,8 +7,9 @@
   window.__SHOWDECK_RELAY_LOADED__ = true;
 
   const host = location.hostname.replace(/^www\./, '').toLowerCase();
-  const seen = new Set();
-  const MAX_SEEN = 600;
+  const seenNodes = new WeakSet();
+  const seenIds = new Set();
+  const MAX_SEEN_IDS = 600;
 
   function detectPlatform() {
     if (host.includes('instagram.com')) return 'instagram';
@@ -22,31 +23,49 @@
 
   const platform = detectPlatform();
 
-  function remember(sig) {
-    if (seen.has(sig)) return false;
-    seen.add(sig);
-    if (seen.size > MAX_SEEN) {
-      const first = seen.values().next().value;
-      seen.delete(first);
+  const PLATFORM_SELECTORS = {
+    rumble: ['.chat-history--row', '.chat-history--username', '.chat-history--message'],
+    youtube: ['yt-live-chat-text-message-renderer', '#author-name', '#message'],
+    twitch: ['[data-a-target="chat-line-message"]', '[data-a-target="chat-message-username"]', '[data-a-target="chat-line-message-body"]'],
+    kick: ['[data-chat-entry]', '.chat-entry-username', '.chat-entry-content'],
+  };
+
+  function matchNodes(node, selector) {
+    return node.matches(selector) ? [node] : node.querySelectorAll(selector);
+  }
+
+  function rememberNode(el) {
+    if (seenNodes.has(el)) return false;
+    const msgId = el.id || el.getAttribute?.('data-message-id') || el.getAttribute?.('data-id') || '';
+    if (msgId) {
+      const key = `${platform}|${msgId}`;
+      if (seenIds.has(key)) {
+        seenNodes.add(el);
+        return false;
+      }
+      seenIds.add(key);
+      if (seenIds.size > MAX_SEEN_IDS) {
+        const first = seenIds.values().next().value;
+        seenIds.delete(first);
+      }
     }
+    seenNodes.add(el);
     return true;
   }
 
-  function relay(user, text, extra = {}) {
+  function relay(el, user, text) {
     const cleanUser = String(user || '').trim().replace(/:$/, '').slice(0, 80);
     const cleanText = String(text || '').trim().slice(0, 400);
     if (!cleanUser || !cleanText) return;
-    const sig = `${platform}|${cleanUser}|${cleanText}`;
-    if (!remember(sig)) return;
+    if (!rememberNode(el)) return;
     try {
       chrome.runtime.sendMessage({
         kind: 'chat-event',
         event: {
-          type: extra.type || 'comment',
+          type: 'comment',
           platform,
           user: cleanUser,
           text: cleanText,
-          ...extra,
         },
       });
     } catch {
@@ -57,70 +76,36 @@
   function extractFromNode(node) {
     if (!(node instanceof HTMLElement)) return;
 
-    if (platform === 'rumble') {
-      const rows = node.matches('.chat-history--row') ? [node] : node.querySelectorAll('.chat-history--row');
-      for (const r of rows) {
-        const u = r.querySelector('.chat-history--username')?.textContent;
-        const m = r.querySelector('.chat-history--message')?.textContent;
-        if (u && m) relay(u, m);
-      }
-      return;
-    }
-
-    if (platform === 'youtube') {
-      const items = node.matches('yt-live-chat-text-message-renderer')
-        ? [node]
-        : node.querySelectorAll('yt-live-chat-text-message-renderer');
-      for (const it of items) {
-        const u = it.querySelector('#author-name')?.textContent;
-        const m = it.querySelector('#message')?.textContent;
-        if (u && m) relay(u, m);
-      }
-      return;
-    }
-
-    if (platform === 'twitch') {
-      const lines = node.matches('[data-a-target="chat-line-message"]')
-        ? [node]
-        : node.querySelectorAll('[data-a-target="chat-line-message"]');
-      for (const l of lines) {
-        const u = l.querySelector('[data-a-target="chat-message-username"]')?.textContent;
-        const m = l.querySelector('[data-a-target="chat-line-message-body"]')?.textContent;
-        if (u && m) relay(u, m);
-      }
-      return;
-    }
-
-    if (platform === 'kick') {
-      const entries = node.matches('[data-chat-entry]') ? [node] : node.querySelectorAll('[data-chat-entry]');
-      for (const e of entries) {
-        const u = e.querySelector('.chat-entry-username')?.textContent;
-        const m = e.querySelector('.chat-entry-content')?.textContent;
-        if (u && m) relay(u, m);
+    const spec = PLATFORM_SELECTORS[platform];
+    if (spec) {
+      const [rowSel, userSel, msgSel] = spec;
+      for (const row of matchNodes(node, rowSel)) {
+        const u = row.querySelector(userSel)?.textContent;
+        const m = row.querySelector(msgSel)?.textContent;
+        if (u && m) relay(row, u, m);
       }
       return;
     }
 
     if (platform === 'instagram') {
       // Instagram Live comment rows contain a profile link followed by message span
-      const candidates = node.querySelectorAll('section span[dir="auto"], div[role="listitem"]');
+      const candidates = matchNodes(node, 'section span[dir="auto"], div[role="listitem"]');
       for (const el of candidates) {
         const link = el.querySelector('a[href^="/"]');
         if (!link) continue;
         const u = link.textContent;
         const full = el.textContent || '';
         const m = full.replace(u || '', '').trim();
-        if (u && m && m.length > 0 && m.length < 300) relay(u, m);
+        if (u && m && m.length > 0 && m.length < 300) relay(el, u, m);
       }
       return;
     }
 
     if (platform === 'facebook') {
-      const comments = node.querySelectorAll('[role="article"]');
-      for (const art of comments) {
+      for (const art of matchNodes(node, '[role="article"]')) {
         const u = art.querySelector('a[role="link"] span')?.textContent;
         const body = art.querySelector('div[dir="auto"]')?.textContent;
-        if (u && body && body !== u) relay(u, body);
+        if (u && body && body !== u) relay(art, u, body);
       }
     }
   }
