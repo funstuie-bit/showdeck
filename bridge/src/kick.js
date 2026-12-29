@@ -9,7 +9,6 @@ const PUSHER_URL = 'wss://ws-us2.pusher.com/app/32cbd69e4b950bf97679?protocol=7&
 
 /**
  * Parse a Pusher message frame from Kick into normalized event(s).
- * Pure — unit tested directly in bridge/tests/.
  * @param {string|object} rawFrame
  * @param {number} [ts]
  * @returns {object[]}
