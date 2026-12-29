@@ -188,7 +188,7 @@ export function makeLoyaltyEngine(initial = {}) {
    * @returns {{ earned: number, redemption?: object, rankUp?: object, pointsQuery?: object }}
    */
   function onEvent(ev, now = Date.now()) {
-    const res = { earned: 0 };
+    const res = { earned: 0, changed: false };
     if (!config.enabled || !ev || typeof ev !== 'object') return res;
     if (ev.type === 'system') return res;
     const v = getOrCreate(ev.user, ev.platform || 'tiktok', now);
@@ -202,7 +202,10 @@ export function makeLoyaltyEngine(initial = {}) {
       const redeemM = text.match(/^!redeem\s+([a-z0-9_-]+)/i);
       if (redeemM) {
         const out = redeem(v.user, redeemM[1], now);
-        if (out.ok) res.redemption = out.redemption;
+        if (out.ok) {
+          res.redemption = out.redemption;
+          res.changed = true;
+        }
         return res;
       }
       if (/^!(points|rank)\b/i.test(text)) {
@@ -229,8 +232,11 @@ export function makeLoyaltyEngine(initial = {}) {
       res.earned = d * config.pointsPerDiamond;
     }
 
-    // A zero-point gift still changes the diamond tie-breaker.
-    if (res.earned > 0 || ev.type === 'gift') changePoints(v, res.earned);
+    // A zero-point gift still changes gift totals and the diamond tie-breaker.
+    if (res.earned > 0 || ev.type === 'gift') {
+      changePoints(v, res.earned);
+      res.changed = true;
+    }
     const nextRank = rankForPoints(Math.floor(v.points), config.ranks);
     if (nextRank.minPoints > prevRank.minPoints) {
       res.rankUp = { user: v.user, platform: v.platform, rank: nextRank.name, color: nextRank.color, points: Math.floor(v.points) };
