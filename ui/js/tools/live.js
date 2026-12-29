@@ -488,8 +488,6 @@ async function copyText(text, inputEl, btnEl) {
 }
 
 registerTool('live', {
-  title: 'Live Panel',
-  group: 'LIVE',
   mount(el) {
     ensureStyles();
     initSession();

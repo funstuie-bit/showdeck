@@ -41,8 +41,6 @@ const BUILT_INS = {
 };
 
 registerTool('scene', {
-  title: 'Scene',
-  group: 'MAKE',
   mount(panel) {
     const ed = mountLayerEditor(panel, {
       title: 'Scene',

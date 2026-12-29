@@ -295,8 +295,6 @@ html[data-theme="light"] .cm-cue-text { color: #151926; }
 }
 
 registerTool('monitor', {
-  title: 'Creator Monitor',
-  group: 'LIVE',
   mount(el) {
     ensureStyles();
     startBridge({ loyalty: false });

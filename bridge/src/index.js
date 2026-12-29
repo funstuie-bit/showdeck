@@ -819,13 +819,7 @@ async function main() {
     },
     onShutdown() {
       console.log('\n[bridge] shutdown requested from the UI — stopping');
-      stopSource();
-      stopAllPlatforms();
-      loyaltyStore.flush();
-      obsManager.disconnect();
-      close();
-      log.close();
-      process.exit(0);
+      shutdown();
     },
   });
 
@@ -871,7 +865,7 @@ async function main() {
     openBrowser(url);
   }
 
-  const shutdown = () => {
+  function shutdown() {
     stopSource();
     stopAllPlatforms();
     loyaltyStore.flush();
@@ -879,7 +873,7 @@ async function main() {
     close();
     log.close();
     process.exit(0);
-  };
+  }
   process.on('SIGINT', () => { console.log('\n[bridge] shutting down'); shutdown(); });
   process.on('SIGTERM', shutdown);
 }

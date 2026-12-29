@@ -92,8 +92,6 @@ function downloadText(text, filename, type) {
 }
 
 registerTool('overlay', {
-  title: 'Overlay',
-  group: 'MAKE',
   mount(panel) {
     ensureGalleryStyles();
 
