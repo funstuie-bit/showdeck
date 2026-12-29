@@ -65,7 +65,7 @@ test('normBattle normalizes LINK_MIC_BATTLE start, LINK_MIC_ARMIES scores, and e
   assert.equal(armies.competitors[0].score, 500);
   assert.equal(armies.competitors[1].score, 310);
 
-  const ended = normBattle({ action: 4 }, 'update');
+  const ended = normBattle({ action: 5 }, 'update');
   assert.equal(ended.active, false);
   assert.equal(ended.status, 'end');
 });
@@ -148,8 +148,9 @@ test('backup-core round-trips settings, rules, loyalty & UI prefs and rejects ba
     monitorPrefs: { fontSize: 26, compact: true },
   });
 
-  assert.equal(payload.format, BACKUP_FORMAT);
-  assert.equal(payload.schemaVersion, BACKUP_SCHEMA_VERSION);
+  // tests27: pin exact independent format & schema values rather than comparing against exports
+  assert.equal(payload.format, 'showdeck-backup');
+  assert.equal(payload.schemaVersion, 1);
 
   const parsed = parseBackupPayload(JSON.stringify(payload));
   assert.equal(parsed.ok, true);
@@ -162,7 +163,34 @@ test('backup-core round-trips settings, rules, loyalty & UI prefs and rejects ba
   assert.equal(parsed.backup.statePatch.goal.target, 8000);
   assert.equal(parsed.backup.ui.monitorPrefs.compact, true);
 
+  // Independent valid fixture varying ONLY format / schemaVersion / rules rows
+  const validFixture = {
+    format: 'showdeck-backup',
+    schemaVersion: 1,
+    settings: { goals: { diamonds: 1000, followers: 10, likes: 500 } },
+    rules: [],
+  };
+  assert.equal(parseBackupPayload(JSON.stringify(validFixture)).ok, true);
+  assert.equal(parseBackupPayload(JSON.stringify({ ...validFixture, format: 'other-backup' })).ok, false);
+  assert.equal(parseBackupPayload(JSON.stringify({ settings: validFixture.settings, rules: [] })).ok, false);
+  assert.equal(parseBackupPayload(JSON.stringify({ ...validFixture, rules: [{ test: 1 }] })).ok, false);
+  assert.equal(parseBackupPayload(JSON.stringify({ rules: [{ test: 1 }] })).ok, false);
   assert.equal(parseBackupPayload('not json').ok, false);
-  assert.equal(parseBackupPayload('{"format":"other"}').ok, false);
   assert.equal(parseBackupPayload('{}').ok, false);
+});
+
+test('core29: backup-core preserves explicit zero timer remainingSec and rates', () => {
+  const payload = buildBackupPayload({
+    timer: { remainingSec: 0, label: 'ZERO', secPerFollow: 0, secPerSub: 0, secPerDiamond: 0 },
+  });
+  assert.equal(payload.settings.timer.remainingSec, 0);
+  assert.equal(payload.settings.timer.secPerFollow, 0);
+  assert.equal(payload.settings.timer.secPerSub, 0);
+  assert.equal(payload.settings.timer.secPerDiamond, 0);
+  const parsed = parseBackupPayload(JSON.stringify(payload));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.backup.statePatch.timer.remainingSec, 0);
+  assert.equal(parsed.backup.statePatch.timer.secPerFollow, 0);
+  assert.equal(parsed.backup.statePatch.timer.secPerSub, 0);
+  assert.equal(parsed.backup.statePatch.timer.secPerDiamond, 0);
 });
