@@ -17,6 +17,7 @@ import { on as busOn } from '../core/bus.js';
 import { startBridge, onEvent } from '../live/ws.js';
 import { checkModeration } from '../core/engage-core.js';
 import { classifyHighlight, matchesChatSearch, formatStreamDuration } from '../core/highlights-core.js';
+import { formatClock } from '../core/state-defaults.js';
 
 const FONT_SIZE_KEY = 'showdeck.monitor.fontSize';
 const COMPACT_KEY = 'showdeck.monitor.compact';
@@ -57,15 +58,6 @@ function makeBadge(platform) {
   s.style.background = m.bg;
   s.style.color = m.fg;
   return s;
-}
-
-function fmtClock(sec) {
-  const s = Math.max(0, Math.floor(sec || 0));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const r = s % 60;
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(h)}:${pad(m)}:${pad(r)}`;
 }
 
 function ensureStyles() {
@@ -775,7 +767,7 @@ registerTool('monitor', {
         ? Math.max(0, Math.ceil((timerState.endsAt - Date.now()) / 1000))
         : Math.max(0, Math.floor(timerState.remainingSec || 0));
       timerKicker.textContent = timerState.label || 'SUBATHON TIMER';
-      timerVal.textContent = fmtClock(rem);
+      timerVal.textContent = formatClock(rem || 0);
       timerCard.style.display = 'block';
     }
 

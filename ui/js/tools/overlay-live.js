@@ -16,16 +16,15 @@ import { registerTool } from '../main.js';
 import { get as getBrand, applyRemote as applyRemoteBrand } from '../store/brand.js';
 import { on as busOn } from '../core/bus.js';
 import { startBridge, onEvent } from '../live/ws.js';
+import { readGamesLocal } from '../live/session.js';
 import { makeSounds } from '../live/sounds.js';
 import { parseOverlayOptions } from '../core/widget-url.js';
 import { makeLikeRace, makeGiftDrop } from '../core/games-core.js';
 import { checkModeration } from '../core/engage-core.js';
+import { DEFAULT_WHEEL_SLICES, formatClock } from '../core/state-defaults.js';
 
 const GOAL_KEY = 'showdeck.goal';
 const GOAL_DEFAULT = 5000;
-const GAMES_KEY = 'showdeck.games';
-const GAME_GOAL_DEFAULT = 1000;
-const GAME_BOARD_DEFAULT = 10;
 const GAME_BOARD_MAX = 60;
 
 const PLATFORM_META = {
@@ -39,15 +38,6 @@ const PLATFORM_META = {
   custom:    { tag: 'EX', bg: '#38bdf8', fg: '#091118' },
 };
 
-const DEFAULT_WHEEL_SLICES = [
-  { label: 'Hydrate', weight: 2, color: '#38bdf8' },
-  { label: '10 Pushups', weight: 1, color: '#e63946' },
-  { label: 'Song Pick', weight: 2, color: '#3dd68c' },
-  { label: 'Shoutout', weight: 3, color: '#f5b942' },
-  { label: 'Voice FX 2m', weight: 1, color: '#a855f7' },
-  { label: 'Bonus Spin!', weight: 1, color: '#ec4899' },
-];
-
 let gameSounds = null;
 
 function makePlatformBadge(platform) {
@@ -60,15 +50,6 @@ function makePlatformBadge(platform) {
   el.style.background = meta.bg;
   el.style.color = meta.fg;
   return el;
-}
-
-function formatClock(sec) {
-  const s = Math.max(0, Math.floor(sec));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const r = s % 60;
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(h)}:${pad(m)}:${pad(r)}`;
 }
 
 function ensureStyles() {
@@ -404,21 +385,6 @@ function readGoalFallback() {
     const n = Number(localStorage.getItem(GOAL_KEY));
     return Number.isFinite(n) && n > 0 ? n : GOAL_DEFAULT;
   } catch { return GOAL_DEFAULT; }
-}
-
-function readGamesFallback() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(GAMES_KEY) || 'null');
-    if (raw && typeof raw === 'object') {
-      const g = Number(raw.likeGoal);
-      const b = Number(raw.board);
-      return {
-        likeGoal: Number.isFinite(g) && g > 0 ? Math.floor(g) : GAME_GOAL_DEFAULT,
-        board: Number.isFinite(b) && b > 0 ? Math.min(GAME_BOARD_MAX, Math.floor(b)) : GAME_BOARD_DEFAULT,
-      };
-    }
-  } catch { /* ignore */ }
-  return { likeGoal: GAME_GOAL_DEFAULT, board: GAME_BOARD_DEFAULT };
 }
 
 function hashQuery() {
@@ -864,7 +830,7 @@ registerTool('overlay-live', {
 
     let brand = getBrand();
     let goals = { diamonds: readGoalFallback(), followers: 50, likes: 10000 };
-    let gamesCfg = readGamesFallback();
+    let gamesCfg = readGamesLocal();
     let moderation = { blockedUsers: [], blockedWords: [], blockLinks: false, featuredAutoHideSec: 12 };
     let lastGiveawayWinnerTs = 0;
 

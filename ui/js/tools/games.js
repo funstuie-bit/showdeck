@@ -11,6 +11,7 @@
 import { registerTool } from '../main.js';
 import { on as busOn } from '../core/bus.js';
 import { buildWidgetUrl } from '../core/widget-url.js';
+import { formatClock, WHEEL_MAX_SLICES, WHEEL_LABEL_MAX } from '../core/state-defaults.js';
 import {
   initSession,
   getState,
@@ -28,15 +29,6 @@ import {
 
 const BOARD_MAX = 60;
 const SLICE_PALETTE = ['#38bdf8', '#e63946', '#3dd68c', '#f5b942', '#a855f7', '#ec4899', '#fb923c', '#2dd4bf'];
-
-function formatClock(sec) {
-  const s = Math.max(0, Math.floor(sec));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const r = s % 60;
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(h)}:${pad(m)}:${pad(r)}`;
-}
 
 function ensureStyles() {
   if (document.getElementById('games-tool-css')) return;
@@ -149,7 +141,6 @@ registerTool('games', {
     spinBtn.className = 'games-btn primary';
     spinBtn.textContent = 'Spin Now!';
     spinBtn.addEventListener('click', () => {
-      previewGame = 'wheel';
       mountPreviewIfNeeded('wheel');
       spinWheel('Host');
     });
@@ -161,6 +152,10 @@ registerTool('games', {
     function renderSlices() {
       slicesList.replaceChildren();
       const slices = s.wheel.slices || [];
+      addSliceBtn.disabled = slices.length >= WHEEL_MAX_SLICES;
+      addSliceBtn.title = slices.length >= WHEEL_MAX_SLICES
+        ? `Maximum of ${WHEEL_MAX_SLICES} slices reached`
+        : 'Add a wheel slice';
       slices.forEach((sl, idx) => {
         const row = document.createElement('div');
         row.className = 'games-slice-row';
@@ -169,6 +164,7 @@ registerTool('games', {
         col.value = sl.color || SLICE_PALETTE[idx % SLICE_PALETTE.length];
         const lbl = document.createElement('input');
         lbl.type = 'text';
+        lbl.maxLength = WHEEL_LABEL_MAX;
         lbl.value = sl.label || '';
         lbl.placeholder = 'Slice label';
         const wt = document.createElement('input');
@@ -184,9 +180,14 @@ registerTool('games', {
         rm.disabled = slices.length <= 2;
 
         const commit = () => {
-          const next = slices.map((item, i) =>
+          const cur = s.wheel.slices || [];
+          const cleanLabel = (lbl.value.trim() || 'Slice ' + (idx + 1)).slice(0, WHEEL_LABEL_MAX);
+          const cleanWeight = Math.max(1, Math.min(100, Number(wt.value) || 1));
+          lbl.value = cleanLabel;
+          wt.value = String(cleanWeight);
+          const next = cur.map((item, i) =>
             i === idx
-              ? { label: lbl.value.trim() || 'Slice ' + (i + 1), weight: Math.max(1, Number(wt.value) || 1), color: col.value }
+              ? { label: cleanLabel, weight: cleanWeight, color: col.value }
               : { ...item }
           );
           setWheelSlices(next);
@@ -195,8 +196,9 @@ registerTool('games', {
         lbl.addEventListener('change', commit);
         wt.addEventListener('change', commit);
         rm.addEventListener('click', () => {
-          if (slices.length <= 2) return;
-          setWheelSlices(slices.filter((_, i) => i !== idx));
+          const cur = s.wheel.slices || [];
+          if (cur.length <= 2) return;
+          setWheelSlices(cur.filter((_, i) => i !== idx));
           renderSlices();
         });
         row.append(col, lbl, wt, rm);
@@ -211,10 +213,12 @@ registerTool('games', {
     addSliceBtn.className = 'games-btn';
     addSliceBtn.textContent = '+ Add slice';
     addSliceBtn.addEventListener('click', () => {
-      const next = [...(s.wheel.slices || []), {
-        label: 'Reward ' + ((s.wheel.slices?.length || 0) + 1),
+      const cur = s.wheel.slices || [];
+      if (cur.length >= WHEEL_MAX_SLICES) return;
+      const next = [...cur, {
+        label: ('Reward ' + (cur.length + 1)).slice(0, WHEEL_LABEL_MAX),
         weight: 1,
-        color: SLICE_PALETTE[(s.wheel.slices?.length || 0) % SLICE_PALETTE.length],
+        color: SLICE_PALETTE[cur.length % SLICE_PALETTE.length],
       }];
       setWheelSlices(next);
       renderSlices();
@@ -241,7 +245,6 @@ registerTool('games', {
     startTBtn.className = 'games-btn ok';
     startTBtn.textContent = '▶ Start';
     startTBtn.addEventListener('click', () => {
-      previewGame = 'timer';
       mountPreviewIfNeeded('timer');
       startTimer();
     });
@@ -499,10 +502,14 @@ registerTool('games', {
         if (document.activeElement !== boardInput) boardInput.value = String(s.games.board);
       }
       if (kind === 'wheel' || kind === 'state') {
+        if (!slicesList.contains(document.activeElement)) renderSlices();
         wheelLast.textContent = s.wheel.lastSpin ? `Last spin: ${s.wheel.lastSpin.label} (${s.wheel.lastSpin.by})` : '';
       }
       if (kind === 'timer' || kind === 'state') {
         clockReadout.textContent = formatClock(getTimerRemainingSec()) + (s.timer.running ? '  ● LIVE' : '');
+        if (document.activeElement !== rFollow.inp) rFollow.inp.value = String(s.timer.secPerFollow ?? 0);
+        if (document.activeElement !== rSub.inp) rSub.inp.value = String(s.timer.secPerSub ?? 0);
+        if (document.activeElement !== rDiam.inp) rDiam.inp.value = String(s.timer.secPerDiamond ?? 0);
       }
     });
 

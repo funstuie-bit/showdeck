@@ -14,6 +14,7 @@ import {
 } from '../core/engage-core.js';
 import { mergeBattleState } from '../core/highlights-core.js';
 import { buildBackupPayload, parseBackupPayload } from '../core/backup-core.js';
+import { DEFAULT_WHEEL_SLICES, makeSharedDefaults, sanitizeWheelSlices } from '../core/state-defaults.js';
 import * as brandStore from '../store/brand.js';
 import { startBridge, onEvent, sendAction, status as bridgeStatus } from './ws.js';
 import { newRule, match, apply, applyRules } from './rules.js';
@@ -27,15 +28,6 @@ const GOAL_DEFAULT = 5000;
 const GAME_IDS = ['none', 'likerace', 'giftdrop', 'wheel', 'timer'];
 const FEED_LIMIT = 100;
 const ACTION_LOG_LIMIT = 50;
-
-const DEFAULT_WHEEL_SLICES = [
-  { label: 'Hydrate', weight: 2, color: '#38bdf8' },
-  { label: '10 Pushups', weight: 1, color: '#e63946' },
-  { label: 'Song Pick', weight: 2, color: '#3dd68c' },
-  { label: 'Shoutout', weight: 3, color: '#f5b942' },
-  { label: 'Voice FX 2m', weight: 1, color: '#a855f7' },
-  { label: 'Bonus Spin!', weight: 1, color: '#ec4899' },
-];
 
 let booted = false;
 let sounds = null;
@@ -62,31 +54,8 @@ const state = {
   actionLog: [],
   rules: [],
   media: [], // [{ id, filename, kind, url }]
-  moderation: {
-    blockedUsers: [],
-    blockedWords: [],
-    blockLinks: false,
-    featuredAutoHideSec: 12,
-  },
-  highlights: {
-    enabled: true,
-    questions: true,
-    keywords: [],
-    bigGiftDiamonds: 100,
-  },
-  poll: { active: false, question: '', options: [], total: 0 },
-  giveaway: { active: false, keyword: '!enter', gifterWeight: 2, entrantsCount: 0, entrants: [], winner: null },
+  ...makeSharedDefaults(),
   wheel: { slices: DEFAULT_WHEEL_SLICES.map((s) => ({ ...s })), lastSpin: null },
-  timer: {
-    running: false,
-    remainingSec: 1800,
-    endsAt: null,
-    label: 'SUBATHON TIMER',
-    secPerFollow: 30,
-    secPerSub: 300,
-    secPerDiamond: 1,
-    lastBump: null,
-  },
   tts: {
     enabled: true,
     voiceName: '',
@@ -141,7 +110,7 @@ function sanitizeGames(raw) {
   };
 }
 
-function readGamesLocal() {
+export function readGamesLocal() {
   try {
     return sanitizeGames(JSON.parse(localStorage.getItem(GAMES_KEY) || 'null'));
   } catch {
@@ -743,9 +712,11 @@ export function clearGiveaway() {
 // -- Spin Wheel -------------------------------------------------------------
 
 export function setWheelSlices(slices) {
-  state.wheel.slices = slices;
-  postState({ wheel: { slices } });
+  const clean = sanitizeWheelSlices(slices);
+  state.wheel.slices = clean;
+  postState({ wheel: { slices: clean } });
   busEmit('session:updated', { kind: 'wheel' });
+  return clean;
 }
 
 export function spinWheel(by = 'Host') {
