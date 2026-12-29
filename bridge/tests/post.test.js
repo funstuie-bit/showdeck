@@ -59,17 +59,17 @@ test('findFlags returns nothing for clean text and tolerates punctuation', () =>
 test('buildHandlesLine lists only non-empty handles, pipe-separated', () => {
   const brand = {
     handles: {
-      kick: 'sam',
+      kick: 'signalstudio',
       twitch: '',
-      youtube: '@stu_streams',
+      youtube: '@signalstudio',
       tiktok: '   ',
       facebook: '',
-      instagram: 'sam.ig',
+      instagram: 'signalstudio.ig',
     },
   };
   assert.equal(
     buildHandlesLine(brand),
-    'kick: sam | youtube: @stu_streams | instagram: sam.ig'
+    'kick: signalstudio | youtube: @signalstudio | instagram: signalstudio.ig'
   );
 });
 

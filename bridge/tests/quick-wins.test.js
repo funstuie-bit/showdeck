@@ -74,7 +74,7 @@ test('formatStreamDuration formats elapsed HH:MM:SS cleanly', () => {
 test('classifyHighlight flags questions, keywords/brand mentions, big gifts & envelopes', () => {
   const cfg = { enabled: true, questions: true, keywords: ['mic', 'giveaway'], bigGiftDiamonds: 100 };
 
-  const q = classifyHighlight({ type: 'comment', user: 'u1', text: 'What camera is that?' }, cfg, 'StuLive');
+  const q = classifyHighlight({ type: 'comment', user: 'u1', text: 'What camera is that?' }, cfg, 'Signal Studio');
   assert.equal(q.highlighted, true);
   assert.deepEqual(q.reasons, ['question']);
 
@@ -83,13 +83,13 @@ test('classifyHighlight flags questions, keywords/brand mentions, big gifts & en
   assert.equal(classifyHighlight({ type: 'comment', text: '!vote 1?' }, cfg).highlighted, false);
 
   // Brand name mention
-  const mention = classifyHighlight({ type: 'comment', text: 'Hey stulive love the stream!' }, cfg, 'StuLive');
+  const mention = classifyHighlight({ type: 'comment', text: 'Hey signal studio love the stream!' }, cfg, 'Signal Studio');
   assert.equal(mention.highlighted, true);
   assert.ok(mention.reasons.includes('keyword'));
-  assert.equal(mention.matchedKeyword, 'StuLive');
+  assert.equal(mention.matchedKeyword, 'Signal Studio');
 
   // Custom keyword + question together
-  const both = classifyHighlight({ type: 'comment', text: 'Which mic do you use?' }, cfg, 'StuLive');
+  const both = classifyHighlight({ type: 'comment', text: 'Which mic do you use?' }, cfg, 'Signal Studio');
   assert.ok(both.reasons.includes('question'));
   assert.ok(both.reasons.includes('keyword'));
 

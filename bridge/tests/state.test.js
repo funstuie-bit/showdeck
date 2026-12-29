@@ -27,12 +27,12 @@ test('makeStateStore: defaults, patch, clamping, featured & disk persistence', (
     assert.equal(s1.get().games.board, 10);
 
     s1.patch({
-      brand: { name: 'StuieLive', accent: '#06b6d4', handles: { tiktok: '@stuie' } },
+      brand: { name: 'Signal Studio', accent: '#06b6d4', handles: { tiktok: '@signalstudio' } },
       goal: { target: 2500 },
       games: { game: 'giftdrop', likeGoal: 750, board: 999 },
     });
-    assert.equal(s1.get().brand.name, 'StuieLive');
-    assert.equal(s1.get().brand.handles.tiktok, '@stuie');
+    assert.equal(s1.get().brand.name, 'Signal Studio');
+    assert.equal(s1.get().brand.handles.tiktok, '@signalstudio');
     assert.equal(s1.get().goal.target, 2500);
     assert.equal(s1.get().games.board, 60); // clamped at 60
 
@@ -43,7 +43,7 @@ test('makeStateStore: defaults, patch, clamping, featured & disk persistence', (
 
     // Reload from disk: brand, goal, games persist
     const s2 = makeStateStore({ filePath });
-    assert.equal(s2.get().brand.name, 'StuieLive');
+    assert.equal(s2.get().brand.name, 'Signal Studio');
     assert.equal(s2.get().goal.target, 2500);
     assert.equal(s2.get().games.likeGoal, 750);
   } finally {

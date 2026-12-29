@@ -120,7 +120,7 @@ export function findFlags(text, words) {
 
 /**
  * One paste-ready line of the brand's non-empty handles, pipe-separated:
- * 'kick: stu | youtube: @stu_streams'. Falls back to a hint line when the
+ * 'kick: signalstudio | youtube: @signalstudio'. Falls back to a hint line when the
  * brand has no handles set.
  * @param {object} brand brand object from store/brand.js
  */

@@ -94,9 +94,9 @@ test('unusable clips are skipped; numbering follows kept clips', () => {
 
 test('core30: apostrophes in filenames quote safely and pass /bin/sh -n', () => {
   const clips = [{ label: 'Funny Bit!', inSec: 10, outSec: 25 }];
-  const { bat, sh } = buildCutScript(clips, "Stu's recording.mp4");
-  assert.ok(sh.includes("'Stu'\\''s recording.mp4'"), sh);
-  assert.ok(bat.includes('"Stu\'s recording.mp4"'), bat);
+  const { bat, sh } = buildCutScript(clips, "Alex's recording.mp4");
+  assert.ok(sh.includes("'Alex'\\''s recording.mp4'"), sh);
+  assert.ok(bat.includes('"Alex\'s recording.mp4"'), bat);
   // Real POSIX shell syntax verification
   execFileSync('/bin/sh', ['-n'], { input: sh, stdio: ['pipe', 'pipe', 'pipe'] });
 });

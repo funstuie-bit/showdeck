@@ -6,7 +6,7 @@
 
 /**
  * Summarize a single session JSONL text into structured metrics.
- * @param {string} name  filename, e.g. '2026-12-18-stuie.jsonl'
+ * @param {string} name  filename, e.g. '2026-12-18-signalstudio.jsonl'
  * @param {string} text  raw JSONL contents
  */
 export function parseSessionSummary(name, text) {

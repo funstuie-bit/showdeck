@@ -118,7 +118,7 @@ registerTool('brand', {
     nameLbl.textContent = 'Channel / Creator Name ({brand.name})';
     const nameIn = document.createElement('input');
     nameIn.className = 'br-input';
-    nameIn.placeholder = 'e.g. STUIE LIVE';
+    nameIn.placeholder = 'e.g. SIGNAL STUDIO';
     nameField.append(nameLbl, nameIn);
 
     const tagField = document.createElement('div');

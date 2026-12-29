@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { newLayer, resolveText, sortLayers, layerBox, LAYER_TYPES } from '../../ui/js/core/layers.js';
 
 test('resolveText substitutes brand fields', () => {
-  const brand = { name: 'Sam', tagline: 'late night streams', accent: '#ff0000', handles: { kick: 'stu_kick' } };
-  assert.equal(resolveText('{brand.name} live', brand), 'Sam live');
+  const brand = { name: 'Signal Studio', tagline: 'late night streams', accent: '#ff0000', handles: { kick: 'signalstudio' } };
+  assert.equal(resolveText('{brand.name} live', brand), 'Signal Studio live');
   assert.equal(resolveText('{brand.tagline}!', brand), 'late night streams!');
   assert.equal(resolveText('color {brand.accent}', brand), 'color #ff0000');
-  assert.equal(resolveText('{handle.kick} / {handle.twitch}', brand), 'stu_kick / ');
+  assert.equal(resolveText('{handle.kick} / {handle.twitch}', brand), 'signalstudio / ');
   assert.equal(resolveText('{brand.name}', {}), '');
 });
 

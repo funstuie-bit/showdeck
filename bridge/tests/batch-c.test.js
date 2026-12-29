@@ -15,9 +15,9 @@ import { summarizeSessions } from '../../ui/js/core/analytics-core.js';
 import { ingestOriginAllowed, start, LOOPBACK_HOST } from '../src/server.js';
 
 test('normalizeYoutubeTarget: resolves handles, video IDs, live URLs, and channel IDs', () => {
-  assert.deepEqual(normalizeYoutubeTarget('@stuielive'), {
-    label: '@stuielive',
-    watchUrl: 'https://www.youtube.com/@stuielive/live',
+  assert.deepEqual(normalizeYoutubeTarget('@signalstudio'), {
+    label: '@signalstudio',
+    watchUrl: 'https://www.youtube.com/@signalstudio/live',
   });
   assert.deepEqual(normalizeYoutubeTarget('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), {
     label: 'dQw4w9WgXcQ',
