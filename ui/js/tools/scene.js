@@ -4,8 +4,7 @@
 
 import { registerTool, emitStatus } from '../main.js';
 import * as templates from '../store/templates.js';
-import { cloneLayers } from '../core/layers.js';
-import { mountLayerEditor } from '../core/editor-shell.js';
+import { mountLayerEditor, createJsonFilePicker } from '../core/editor-shell.js';
 
 const BUILT_INS = {
   blank: [],
@@ -42,8 +41,6 @@ const BUILT_INS = {
 };
 
 registerTool('scene', {
-  title: 'Scene',
-  group: 'MAKE',
   mount(panel) {
     const ed = mountLayerEditor(panel, {
       title: 'Scene',
@@ -106,21 +103,26 @@ registerTool('scene', {
         o.textContent = name;
         loadSel.appendChild(o);
       }
-      if (keep && templates.get(keep)) loadSel.value = keep;
+      if (keep && templates.load(keep)) loadSel.value = keep;
     }
 
     saveBtn.addEventListener('click', () => {
       const name = tplName.value.trim();
       if (!name) { emitStatus('scene: enter a template name', 'warn'); return; }
-      templates.save(name, cloneLayers(ed.getLayers()));
-      refreshSaved(name);
-      emitStatus('scene: template "' + name + '" saved', 'ok');
+      try {
+        const savedKey = templates.save(name, ed.getLayers());
+        tplName.value = savedKey;
+        refreshSaved(savedKey);
+        emitStatus('scene: template "' + savedKey + '" saved', 'ok');
+      } catch (err) {
+        emitStatus('scene: ' + err.message, 'err');
+      }
     });
 
     loadSel.addEventListener('change', () => {
       const name = loadSel.value;
       if (!name) return;
-      const layers = templates.get(name);
+      const layers = templates.load(name);
       if (!layers) return;
       ed.setLayers(layers);
       tplName.value = name;
@@ -129,10 +131,14 @@ registerTool('scene', {
 
     delBtn.addEventListener('click', () => {
       const name = loadSel.value || tplName.value.trim();
-      if (!name || !templates.get(name)) { emitStatus('scene: pick a saved template to delete', 'warn'); return; }
-      templates.remove(name);
-      refreshSaved();
-      emitStatus('scene: deleted "' + name + '"', 'ok');
+      if (!name || !templates.load(name)) { emitStatus('scene: pick a saved template to delete', 'warn'); return; }
+      try {
+        templates.remove(name);
+        refreshSaved();
+        emitStatus('scene: deleted "' + name + '"', 'ok');
+      } catch (err) {
+        emitStatus('scene: ' + err.message, 'err');
+      }
     });
     refreshSaved();
 
@@ -162,30 +168,27 @@ registerTool('scene', {
     expTplBtn.textContent = 'Export JSON';
     expTplBtn.addEventListener('click', () => {
       const name = tplName.value.trim() || 'scene';
-      templates.save(name, cloneLayers(ed.getLayers()));
-      templates.exportFile(name);
-      refreshSaved(name);
-      emitStatus('scene: template JSON exported', 'ok');
+      try {
+        const savedKey = templates.save(name, ed.getLayers());
+        if (!templates.exportFile(savedKey)) {
+          throw new Error('template could not be exported');
+        }
+        tplName.value = savedKey;
+        refreshSaved(savedKey);
+        emitStatus('scene: template JSON exported', 'ok');
+      } catch (err) {
+        emitStatus('scene: ' + err.message, 'err');
+      }
     });
 
-    const impIn = document.createElement('input');
-    impIn.type = 'file';
-    impIn.accept = 'application/json,.json';
-    impIn.className = 'ed-hidden';
-    const impBtn = document.createElement('button');
-    impBtn.type = 'button';
-    impBtn.className = 'ed-btn';
-    impBtn.textContent = 'Import JSON';
-    impBtn.addEventListener('click', () => impIn.click());
-    impIn.addEventListener('change', () => {
-      const f = impIn.files && impIn.files[0];
-      impIn.value = '';
-      if (!f) return;
-      templates.importFile(f).then(({ name, layers }) => {
+    const { button: impBtn, input: impIn } = createJsonFilePicker((f) => {
+      templates.importFile(f).then((savedKey) => {
+        const layers = templates.load(savedKey);
+        if (!layers) throw new Error('imported template could not be loaded');
         ed.setLayers(layers);
-        tplName.value = name;
-        refreshSaved(name);
-        emitStatus('scene: imported "' + name + '"', 'ok');
+        tplName.value = savedKey;
+        refreshSaved(savedKey);
+        emitStatus('scene: imported "' + savedKey + '"', 'ok');
       }).catch((err) => emitStatus('scene: ' + err.message, 'err'));
     });
 

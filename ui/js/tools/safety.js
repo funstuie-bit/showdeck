@@ -61,8 +61,6 @@ function downloadBtn(label, url, name) {
 }
 
 registerTool('safety', {
-  title: 'Safety',
-  group: 'PROTECT',
   mount(el) {
     if (!document.getElementById('safety-styles')) document.head.appendChild(style);
 

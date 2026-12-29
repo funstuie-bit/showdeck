@@ -10,7 +10,6 @@
   --panel: #1d2332;
   --panel-2: #262e42;
   --border: #323c54;
-  --border-hi: rgba(255, 255, 255, 0.1);
   --text: #f3f6fc;
   --text-strong: #ffffff;
   --muted: #a6b0c6;
@@ -34,7 +33,6 @@ html[data-theme="light"] {
   --panel: #ffffff;
   --panel-2: #e9edf5;
   --border: #d2dae7;
-  --border-hi: rgba(15, 23, 42, 0.06);
   --text: #161b29;
   --text-strong: #0d111c;
   --muted: #5a657d;
@@ -395,7 +393,7 @@ html[data-theme="light"] .live-monitor-btn:hover { color: #ffffff; }
   text-align: center;
   box-shadow: var(--card-shadow);
 }
-.shutdown-card h2 { margin: 0 0 8px; font-family: var(--font-display); font-size: 22px; color: #fff; }
+.shutdown-card h2 { margin: 0 0 8px; font-family: var(--font-display); font-size: 22px; color: var(--text-strong); }
 .shutdown-card p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.55; }
 
 .pill {

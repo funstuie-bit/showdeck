@@ -1,11 +1,4 @@
 // SHOWDECK — Pure engagement & moderation core (node-testable, zero DOM).
-//
-// Covers:
-//   - Moderation filter (blocked users, blocked words, link blocker)
-//   - Live Chat Polls (!vote 1..N or option label, deduped per user)
-//   - Giveaway / Raffle Picker (!enter, gifter bonus weight, winner selection)
-//   - Spin Wheel weighted slice selection
-//   - Subathon / Countdown timer math (follow/sub/diamond time bumps)
 
 const URL_RE = /(?:https?:\/\/|www\.|[a-z0-9-]+\.(?:com|net|org|gg|tv|io|xyz|co|me|ly|ru|cn)\b)/i;
 
@@ -43,12 +36,16 @@ export function checkModeration(ev, mod = {}) {
  * Live Chat Poll engine. Users vote with "!vote 1", "!vote 2", or matching
  * option text; each user gets 1 vote (can change their vote while active).
  */
-export function makePoll({ question = '', options = [] } = {}) {
+export function makePoll({ question = '', options = [], initialCounts = null } = {}) {
   const cleanOpts = (Array.isArray(options) ? options : [])
     .map((o) => String(o || '').trim())
     .filter(Boolean)
     .slice(0, 6);
-  const counts = new Array(cleanOpts.length).fill(0);
+  const baseCounts = cleanOpts.map((_, i) =>
+    Array.isArray(initialCounts) ? Math.max(0, Math.floor(Number(initialCounts[i]) || 0)) : 0
+  );
+  const counts = baseCounts.slice();
+  const baseTotal = baseCounts.reduce((acc, n) => acc + n, 0);
   const votesByUser = new Map(); // userLower -> optionIndex
   let active = cleanOpts.length >= 2;
 
@@ -77,7 +74,7 @@ export function makePoll({ question = '', options = [] } = {}) {
   }
 
   function snapshot() {
-    const total = votesByUser.size;
+    const total = baseTotal + votesByUser.size;
     return {
       active,
       question: String(question || '').trim(),
@@ -102,13 +99,28 @@ export function makePoll({ question = '', options = [] } = {}) {
  * Giveaway / Raffle Picker engine. Deduplicates entrants by username;
  * optionally gives gifters extra weight entries.
  */
-export function makeGiveaway({ keyword = '!enter', gifterWeight = 2 } = {}) {
+export function makeGiveaway({ keyword = '!enter', gifterWeight = 2, initialEntrants = null, initialWinner = null, active: initialActive = true } = {}) {
   const kw = String(keyword || '!enter').trim().toLowerCase();
   const weightBonus = Math.max(1, Math.min(10, Math.floor(Number(gifterWeight) || 1)));
   const entrants = new Map(); // lowerUser -> { user, platform, weight }
   const gifters = new Set();
-  let active = true;
-  let lastWinner = null;
+  let active = Boolean(initialActive);
+  let lastWinner = initialWinner && typeof initialWinner === 'object' ? { ...initialWinner } : null;
+
+  if (Array.isArray(initialEntrants)) {
+    for (const raw of initialEntrants) {
+      const user = typeof raw === 'string' ? raw.trim() : String(raw && raw.user || '').trim();
+      if (!user) continue;
+      const key = user.toLowerCase();
+      if (!entrants.has(key)) {
+        entrants.set(key, {
+          user,
+          platform: (raw && typeof raw === 'object' && raw.platform) || 'tiktok',
+          weight: (raw && typeof raw === 'object' && Number(raw.weight) > 1) ? weightBonus : 1,
+        });
+      }
+    }
+  }
 
   function onEvent(ev) {
     if (!active || !ev) return false;
