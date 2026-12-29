@@ -40,8 +40,6 @@ function rgbHex(rgb) {
 }
 
 registerTool('thumb', {
-  title: 'Thumbnail',
-  group: 'MAKE',
   mount(panel) {
     ensureThumbStyles();
 

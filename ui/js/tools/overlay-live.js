@@ -787,8 +787,6 @@ function makeSpinWheelRenderer(canvas, size, { onDone }) {
 }
 
 registerTool('overlay-live', {
-  title: 'Overlay Live',
-  group: 'LIVE',
   mount(el) {
     ensureStyles();
     document.body.classList.add('obs-mode');

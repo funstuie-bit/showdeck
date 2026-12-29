@@ -1058,7 +1058,5 @@ function buildClips(panel) {
 }
 
 registerTool('clips', {
-  title: 'Clips',
-  group: 'POST',
   mount: buildClips,
 });

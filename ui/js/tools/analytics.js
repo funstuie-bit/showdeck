@@ -249,8 +249,6 @@ function buildHoursSvg(byHour = []) {
 }
 
 registerTool('analytics', {
-  title: 'Analytics & Loyalty',
-  group: 'POST',
   mount(el) {
     ensureStyles();
 
@@ -678,5 +676,6 @@ registerTool('analytics', {
     });
 
     loadAll();
+    return () => off();
   },
 });

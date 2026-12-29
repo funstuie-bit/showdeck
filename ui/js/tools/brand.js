@@ -83,8 +83,6 @@ function ensureStyles() {
 }
 
 registerTool('brand', {
-  title: 'Brand Kit',
-  group: 'MAKE',
   mount(el) {
     ensureStyles();
 
@@ -399,5 +397,6 @@ registerTool('brand', {
 
     syncInputs();
     renderPreview();
+    return () => offBrand();
   },
 });

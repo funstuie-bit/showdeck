@@ -101,8 +101,6 @@ function ensureStyles() {
 }
 
 registerTool('games', {
-  title: 'Games',
-  group: 'LIVE',
   mount(el) {
     ensureStyles();
 
@@ -514,5 +512,9 @@ registerTool('games', {
     renderSlices();
     refreshUrls();
     mountPreview();
+    return () => {
+      clearInterval(clockInterval);
+      off();
+    };
   },
 });
