@@ -812,11 +812,29 @@ registerTool('live', {
     exportBkBtn.type = 'button';
     exportBkBtn.className = 'live-btn primary';
     exportBkBtn.textContent = '⬇ Export Backup (.json)';
-    exportBkBtn.addEventListener('click', () => {
-      const { filename } = exportSettingsBackup();
-      backupStatus.textContent = `Saved ${filename}`;
-      backupStatus.style.color = 'var(--ok)';
-      emitStatus('exported backup: ' + filename, 'ok');
+    exportBkBtn.addEventListener('click', async () => {
+      exportBkBtn.disabled = true;
+      try {
+        const res = await exportSettingsBackup();
+        if (res && res.ok) {
+          backupStatus.textContent = `Saved ${res.filename}`;
+          backupStatus.style.color = 'var(--ok)';
+          emitStatus('exported backup: ' + res.filename, 'ok');
+        } else if (res && res.cancelled) {
+          backupStatus.textContent = 'Backup cancelled.';
+          backupStatus.style.color = 'var(--muted)';
+        } else {
+          backupStatus.textContent = (res && res.error) || 'Could not save backup file.';
+          backupStatus.style.color = '#ff8a93';
+          emitStatus('backup export failed', 'err');
+        }
+      } catch (err) {
+        backupStatus.textContent = 'Export failed: ' + (err && err.message ? err.message : err);
+        backupStatus.style.color = '#ff8a93';
+        emitStatus('backup export failed', 'err');
+      } finally {
+        exportBkBtn.disabled = false;
+      }
     });
     const importBkInput = document.createElement('input');
     importBkInput.type = 'file';
