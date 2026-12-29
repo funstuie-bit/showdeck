@@ -37,8 +37,7 @@ export function makeSoundQueue({ cap = 30, maxClipMs = 120000 } = {}) {
   let played = 0;      // clips handed out by pop()
 
   function pushInterrupt(item) {
-    slot = null;        // kill the playing clip's slot...
-    waiting.length = 0; // ...and flush every waiter
+    stop();             // kill the playing clip's slot and flush every waiter
     waiting.push(item); // the NEXT pop returns this item
   }
 
