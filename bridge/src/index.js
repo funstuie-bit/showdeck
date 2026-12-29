@@ -23,6 +23,7 @@ import { connectTwitch } from './twitch.js';
 import { connectKick } from './kick.js';
 import { connectYoutube } from './youtube.js';
 import { pickWheelSlice } from '../../ui/js/core/engage-core.js';
+import { mergeBattleState } from '../../ui/js/core/highlights-core.js';
 
 const DEFAULT_PORT = 7777;
 const DEFAULT_MOCK_RATE = 0.5; // events per second
@@ -35,12 +36,15 @@ export function defaultPackagedDataDir(platform = process.platform, env = proces
   return join(env.XDG_DATA_HOME || join(home, '.local', 'share'), 'showdeck');
 }
 
-function openBrowser(url) {
+export function openBrowser(url) {
   const mac = process.platform === 'darwin';
   const win = process.platform === 'win32';
   const argv = mac ? ['open', url] : win ? ['cmd', '/c', 'start', '', url] : ['xdg-open', url];
   try {
     const child = spawn(argv[0], argv.slice(1), { detached: true, stdio: 'ignore' });
+    child.on('error', (e) => {
+      console.warn(`[ui] could not open a browser (${e && e.message ? e.message : e})`);
+    });
     child.unref();
     console.log(`[ui] opening ${url} in your browser (--no-open disables this)`);
   } catch (e) {
@@ -66,13 +70,14 @@ function parseArgs(argv) {
       case '--ui-dir':    args.uiDir = argv[++i]; break;
       case '--data-dir':  args.dataDir = argv[++i]; break;
       case '--no-open':   args.noOpen = true; break;
-      case '--version':   console.log(`SHOWDECK bridge ${APP_VERSION}`); process.exit(0); break;
+      case '--version':   console.log(`SHOWDECK bridge ${APP_VERSION}`); process.exit(0);
       case '--help':
-        console.log('usage: bridge [--mock] [--mock-rate n] [--handle h] [--key k] [--port n] [--obs host:port] [--obs-pass pw] [--no-open]');
-        console.log('settings may also live in showdeck.conf next to the bridge;');
+        console.log('usage: bridge [--mock] [--mock-rate n] [--handle h] [--key k] [--twitch ch] [--kick ch] [--youtube ch]');
+        console.log('              [--port n] [--obs host:port] [--obs-pass pw] [--ui-dir dir] [--data-dir dir] [--no-open] [--version] [--help]');
+        console.log('settings may also live in showdeck.conf inside the resolved data directory');
+        console.log('(--data-dir / SHOWDECK_DATA_DIR, packaged app data dir, or repo root);');
         console.log('command-line flags always win over the file.');
         process.exit(0);
-        break;
       default:            console.warn(`unknown arg: ${flag}`); break;
     }
   }
@@ -84,7 +89,7 @@ function fail(msg) {
   process.exit(1);
 }
 
-function readConf(dir) {
+export function readConf(dir) {
   const file = join(dir, 'showdeck.conf');
   if (!existsSync(file)) return {};
   const out = {};
@@ -108,6 +113,11 @@ function readConf(dir) {
         case 'youtube': out.youtube = val || undefined; break;
         case 'obs': out.obs = val || undefined; break;
         case 'obs-pass': out.obsPass = val || undefined; break;
+        case 'mode': {
+          const m = val.toLowerCase();
+          if (m === 'idle' || m === 'mock' || m === 'tiktok') out.mode = m;
+          break;
+        }
         case 'mock': out.mock = /^(true|1|yes)$/i.test(val); break;
         case 'no-open': out.noOpen = /^(true|1|yes)$/i.test(val); break;
         case 'port': { const p = Number(val); if (Number.isInteger(p)) out.port = p; break; }
@@ -115,15 +125,27 @@ function readConf(dir) {
         default: console.warn(`[conf] unknown key "${key}" — skipped`); break;
       }
     }
-    out.loaded = file;
   } catch (e) {
     console.warn(`[conf] could not read ${file}: ${e && e.message ? e.message : e}`);
   }
   return out;
 }
 
-function writeConf(dir, settings) {
+export function resolveStartupMode(cli = {}, conf = {}) {
+  if (cli.mock) return 'mock';
+  if (cli.handle) return 'tiktok';
+  if (conf.mode === 'idle' || conf.mode === 'mock' || conf.mode === 'tiktok') {
+    if (conf.mode === 'tiktok' && !conf.handle) return 'idle';
+    return conf.mode;
+  }
+  if (conf.mock) return 'mock';
+  if (conf.handle) return 'tiktok';
+  return 'idle';
+}
+
+export function writeConf(dir, settings) {
   const file = join(dir, 'showdeck.conf');
+  const mode = settings.mode || (settings.mock ? 'mock' : (settings.handle ? 'tiktok' : 'idle'));
   const lines = [
     '# SHOWDECK local settings (saved from UI; gitignored — do not share)',
     settings.handle ? `handle=${settings.handle}` : '# handle=',
@@ -131,9 +153,11 @@ function writeConf(dir, settings) {
     settings.twitch ? `twitch=${settings.twitch}` : '# twitch=',
     settings.kick ? `kick=${settings.kick}` : '# kick=',
     settings.youtube ? `youtube=${settings.youtube}` : '# youtube=',
-    `mock=${settings.mock ? 'true' : 'false'}`,
-    `mock-rate=${settings.mockRate}`,
-    `port=${settings.port}`,
+    `mode=${mode}`,
+    `mock=${mode === 'mock' ? 'true' : 'false'}`,
+    `mock-rate=${settings.mockRate ?? DEFAULT_MOCK_RATE}`,
+    `port=${settings.port ?? DEFAULT_PORT}`,
+    settings.noOpen ? 'no-open=true' : '# no-open=false',
     settings.obs ? `obs=${settings.obs}` : '# obs=127.0.0.1:4455',
     settings.obsPass ? `obs-pass=${settings.obsPass}` : '# obs-pass=',
     '',
@@ -167,6 +191,22 @@ async function main() {
 
   const conf = readConf(dataDir);
 
+  // Persisted settings stay strictly separated from runtime-only env/CLI/ephemeral credentials.
+  const savedConf = {
+    handle: conf.handle || '',
+    key: conf.key || '',
+    twitch: conf.twitch || '',
+    kick: conf.kick || '',
+    youtube: conf.youtube || '',
+    mode: conf.mode || (conf.mock ? 'mock' : (conf.handle ? 'tiktok' : 'idle')),
+    mock: Boolean(conf.mock),
+    mockRate: conf.mockRate ?? DEFAULT_MOCK_RATE,
+    port: conf.port ?? DEFAULT_PORT,
+    noOpen: Boolean(conf.noOpen),
+    obs: conf.obs || '',
+    obsPass: conf.obsPass || '',
+  };
+
   const args = {
     port: cli.port ?? conf.port ?? DEFAULT_PORT,
     mockRate: cli.mockRate ?? conf.mockRate ?? DEFAULT_MOCK_RATE,
@@ -196,6 +236,22 @@ async function main() {
   const mediaDir = join(dataDir, 'media');
   const stateStore = makeStateStore({ filePath: join(dataDir, 'showdeck-state.json') });
   const loyaltyStore = makeLoyaltyStore({ filePath: join(dataDir, 'showdeck-loyalty.json') });
+  let demoLoyaltyStore = null;
+
+  const activeLoyalty = () => (currentMode === 'mock' && demoLoyaltyStore ? demoLoyaltyStore : loyaltyStore);
+  const loyaltyProxy = {
+    onEvent(ev, now) { return activeLoyalty().onEvent(ev, now); },
+    adjustPoints(user, delta, platform) { return activeLoyalty().adjustPoints(user, delta, platform); },
+    redeem(user, reward) { return activeLoyalty().redeem(user, reward); },
+    setConfig(patch) {
+      const cfg = loyaltyStore.setConfig(patch);
+      if (demoLoyaltyStore) demoLoyaltyStore.setConfig(patch);
+      return cfg;
+    },
+    resetViewers() { return activeLoyalty().resetViewers(); },
+    snapshot(limit) { return activeLoyalty().snapshot(limit); },
+    flush() { return loyaltyStore.flush(); },
+  };
 
   // Active source tracking (can be switched dynamically from the UI!)
   let currentMode = 'idle'; // 'idle' | 'mock' | 'tiktok'
@@ -213,9 +269,9 @@ async function main() {
     kick: { state: 'disconnected', channel: args.kick || '', error: null },
     youtube: { state: 'disconnected', channel: args.youtube || '', error: null },
   };
-  let twitchConn = null;
-  let kickConn = null;
-  let youtubeConn = null;
+  const platformConns = { twitch: null, kick: null, youtube: null };
+  const platformEpochs = { twitch: 0, kick: 0, youtube: 0 };
+  let sourceEpoch = 0;
 
   let broadcastRef = () => 0;
 
@@ -229,32 +285,12 @@ async function main() {
   let liveTopGifter = { user: null, total: 0 };
   let liveLatestFollower = null;
   let liveRecentEvents = []; // chronological (oldest -> newest)
-
-  function mergeBattle(prev, ev) {
-    const incoming = Array.isArray(ev.competitors) ? ev.competitors : [];
-    const prevList = (prev && Array.isArray(prev.competitors)) ? prev.competitors : [];
-    let merged;
-    if (incoming.length > 0) {
-      merged = incoming.map((c, idx) => {
-        const match = prevList.find((p) => p.id && p.id === c.id) || prevList[idx];
-        return {
-          id: String(c.id || idx),
-          name: c.name || (match && match.name) || `Host ${idx + 1}`,
-          score: Math.max(0, Math.floor(Number(c.score) || 0)),
-        };
-      });
-    } else {
-      merged = prevList.map((p) => ({ ...p }));
-    }
-    return {
-      active: Boolean(ev.active),
-      status: ev.status || (ev.active ? 'update' : 'end'),
-      competitors: merged,
-      updatedAt: Number(ev.ts) || Date.now(),
-    };
-  }
+  let liveSessionEpoch = 1;
+  let liveSessionSeq = 0;
 
   function resetLiveSession() {
+    liveSessionEpoch += 1;
+    liveSessionSeq = 0;
     liveStats = { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0, viewers: 0, peakViewers: 0 };
     liveBattle = null;
     liveGiftTotals = new Map();
@@ -265,6 +301,7 @@ async function main() {
 
   function recordLiveEvent(ev) {
     if (!ev || typeof ev !== 'object' || ev.type === 'system') return;
+    liveSessionSeq += 1;
     switch (ev.type) {
       case 'viewers': {
         const v = Math.max(0, Math.floor(Number(ev.count) || 0));
@@ -273,7 +310,7 @@ async function main() {
         return; // keep telemetry lightweight; don't crowd recent chat/gifts buffer
       }
       case 'battle': {
-        liveBattle = mergeBattle(liveBattle, ev);
+        liveBattle = mergeBattleState(liveBattle, ev);
         return;
       }
       case 'gift': {
@@ -311,10 +348,13 @@ async function main() {
 
   function liveSessionSnapshot() {
     return {
+      epoch: liveSessionEpoch,
+      seq: liveSessionSeq,
       stats: { ...liveStats },
       startedAt: liveStartedAt,
       battle: liveBattle ? { ...liveBattle, competitors: liveBattle.competitors.map((c) => ({ ...c })) } : null,
       topGifter: { ...liveTopGifter },
+      giftTotals: Object.fromEntries(liveGiftTotals),
       latestFollower: liveLatestFollower,
       recentEvents: liveRecentEvents.slice(),
     };
@@ -333,22 +373,19 @@ async function main() {
     }
   }
 
+  function closePlatformConn(p) {
+    if (platformConns[p]) {
+      try { platformConns[p].disconnect(); } catch { /* ignore */ }
+      platformConns[p] = null;
+    }
+  }
+
   function stopAllPlatforms() {
-    if (twitchConn) {
-      try { twitchConn.disconnect(); } catch { /* ignore */ }
-      twitchConn = null;
+    for (const p of ['twitch', 'kick', 'youtube']) {
+      platformEpochs[p] += 1;
+      closePlatformConn(p);
+      platformsState[p].state = 'disconnected';
     }
-    if (kickConn) {
-      try { kickConn.disconnect(); } catch { /* ignore */ }
-      kickConn = null;
-    }
-    if (youtubeConn) {
-      try { youtubeConn.disconnect(); } catch { /* ignore */ }
-      youtubeConn = null;
-    }
-    platformsState.twitch.state = 'disconnected';
-    platformsState.kick.state = 'disconnected';
-    platformsState.youtube.state = 'disconnected';
   }
 
   function statusSnapshot() {
@@ -371,21 +408,10 @@ async function main() {
     };
   }
 
-  function saveCurrentConf() {
-    const obsSt = obsManager.status();
+  function saveCurrentConf(updates = {}) {
+    Object.assign(savedConf, updates);
     try {
-      writeConf(dataDir, {
-        handle: currentHandle,
-        key: currentKey,
-        twitch: platformsState.twitch.channel,
-        kick: platformsState.kick.channel,
-        youtube: platformsState.youtube.channel,
-        mock: currentMode === 'mock',
-        mockRate: currentMockRate,
-        port: args.port,
-        obs: args.obs || (obsSt.state !== 'disconnected' ? `${obsSt.host}:${obsSt.port}` : ''),
-        obsPass: args.obsPass || '',
-      });
+      writeConf(dataDir, savedConf);
     } catch (e) {
       console.warn('[conf] could not save showdeck.conf:', e && e.message ? e.message : e);
     }
@@ -428,9 +454,10 @@ async function main() {
     broadcastRef(ev);
     log.append(ev);
     if (ev && ev.type !== 'system') {
-      const lres = loyaltyStore.onEvent(ev);
-      if (lres.earned > 0 || lres.redemption || lres.rankUp) {
-        broadcastRef({ type: 'loyalty-updated', loyalty: loyaltyStore.snapshot(50), ts: Date.now() });
+      const store = activeLoyalty();
+      const lres = store.onEvent(ev);
+      if (lres.changed || lres.earned > 0 || lres.redemption || lres.rankUp) {
+        broadcastRef({ type: 'loyalty-updated', loyalty: store.snapshot(50), ts: Date.now() });
       }
       if (lres.redemption) {
         runRedemptionEffect(lres.redemption);
@@ -449,26 +476,36 @@ async function main() {
     }
   }
 
+  const PLATFORM_CONNECTORS = {
+    twitch: {
+      connect: (ch, hooks) => connectTwitch(ch, hooks),
+      label: (ch) => `[twitch] joining #${ch}`,
+      channelOf: (ch) => ch,
+    },
+    youtube: {
+      connect: (ch, hooks) => connectYoutube(ch, hooks),
+      label: (ch, conn) => `[youtube] connected to live chat: ${conn.channel}`,
+      channelOf: (ch, conn) => conn.channel || ch,
+    },
+    kick: {
+      connect: (ch, hooks) => connectKick(ch, hooks),
+      label: (ch, conn) => `[kick] subscribed to ${ch} (chatroom ${conn.chatroomId})`,
+      channelOf: (ch) => ch,
+    },
+  };
+
   async function configurePlatform({ platform, channel, action, saveConf } = {}) {
     const p = String(platform || '').toLowerCase();
-    if (p !== 'twitch' && p !== 'kick' && p !== 'youtube') {
+    const spec = PLATFORM_CONNECTORS[p];
+    if (!spec) {
       return { ok: false, error: 'Unsupported platform (use twitch, kick, or youtube)', status: statusSnapshot() };
     }
+    const myEpoch = ++platformEpochs[p];
+    closePlatformConn(p);
+
     if (action === 'disconnect' || !String(channel || '').trim()) {
-      if (p === 'twitch' && twitchConn) {
-        try { twitchConn.disconnect(); } catch { /* ignore */ }
-        twitchConn = null;
-      }
-      if (p === 'kick' && kickConn) {
-        try { kickConn.disconnect(); } catch { /* ignore */ }
-        kickConn = null;
-      }
-      if (p === 'youtube' && youtubeConn) {
-        try { youtubeConn.disconnect(); } catch { /* ignore */ }
-        youtubeConn = null;
-      }
       platformsState[p] = { state: 'disconnected', channel: '', error: null };
-      if (saveConf) saveCurrentConf();
+      if (saveConf) saveCurrentConf({ [p]: '' });
       broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
       return { ok: true, status: statusSnapshot() };
     }
@@ -478,74 +515,36 @@ async function main() {
     platformsState[p] = { state: 'connecting', channel: clean, error: null };
     broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
 
-    if (p === 'twitch') {
-      if (twitchConn) {
-        try { twitchConn.disconnect(); } catch { /* ignore */ }
-        twitchConn = null;
-      }
-      try {
-        twitchConn = connectTwitch(clean, {
-          emit: emitLiveEvent,
-          status(st) {
-            platformsState.twitch.state = st;
-            broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
-          },
-        });
-        console.log(`[twitch] joining #${clean}`);
-        if (saveConf) saveCurrentConf();
-        return { ok: true, status: statusSnapshot() };
-      } catch (err) {
-        const msg = err && err.message ? err.message : String(err);
-        platformsState.twitch = { state: 'error', channel: clean, error: msg };
+    const hooks = {
+      emit: (ev) => {
+        if (platformEpochs[p] !== myEpoch) return;
+        emitLiveEvent(ev);
+      },
+      status: (st) => {
+        if (platformEpochs[p] !== myEpoch) return;
+        platformsState[p].state = st;
         broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
-        return { ok: false, error: msg, status: statusSnapshot() };
-      }
-    }
+      },
+    };
 
-    if (p === 'youtube') {
-      if (youtubeConn) {
-        try { youtubeConn.disconnect(); } catch { /* ignore */ }
-        youtubeConn = null;
-      }
-      try {
-        youtubeConn = await connectYoutube(clean, {
-          emit: emitLiveEvent,
-          status(st) {
-            platformsState.youtube.state = st;
-            broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
-          },
-        });
-        platformsState.youtube.channel = youtubeConn.channel;
-        console.log(`[youtube] connected to live chat: ${youtubeConn.channel}`);
-        if (saveConf) saveCurrentConf();
-        return { ok: true, status: statusSnapshot() };
-      } catch (err) {
-        const msg = err && err.message ? err.message : String(err);
-        platformsState.youtube = { state: 'error', channel: clean, error: msg };
-        broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
-        return { ok: false, error: msg, status: statusSnapshot() };
-      }
-    }
-
-    // Kick
-    if (kickConn) {
-      try { kickConn.disconnect(); } catch { /* ignore */ }
-      kickConn = null;
-    }
     try {
-      kickConn = await connectKick(clean, {
-        emit: emitLiveEvent,
-        status(st) {
-          platformsState.kick.state = st;
-          broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
-        },
-      });
-      console.log(`[kick] subscribed to ${clean} (chatroom ${kickConn.chatroomId})`);
-      if (saveConf) saveCurrentConf();
+      const conn = await spec.connect(clean, hooks);
+      if (platformEpochs[p] !== myEpoch) {
+        try { conn && typeof conn.disconnect === 'function' && conn.disconnect(); } catch { /* ignore */ }
+        return { ok: false, stale: true, status: statusSnapshot() };
+      }
+      platformConns[p] = conn;
+      const finalChannel = spec.channelOf(clean, conn);
+      platformsState[p].channel = finalChannel;
+      console.log(spec.label(clean, conn));
+      if (saveConf) saveCurrentConf({ [p]: finalChannel });
       return { ok: true, status: statusSnapshot() };
     } catch (err) {
+      if (platformEpochs[p] !== myEpoch) {
+        return { ok: false, stale: true, status: statusSnapshot() };
+      }
       const msg = err && err.message ? err.message : String(err);
-      platformsState.kick = { state: 'error', channel: clean, error: msg };
+      platformsState[p] = { state: 'error', channel: clean, error: msg };
       broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
       return { ok: false, error: msg, status: statusSnapshot() };
     }
@@ -558,6 +557,7 @@ async function main() {
   }
 
   async function switchSource({ mode, handle, key, mockRate, saveConf } = {}) {
+    const myEpoch = ++sourceEpoch;
     const prevMode = currentMode;
     const prevHandle = currentHandle;
     stopSource();
@@ -581,23 +581,30 @@ async function main() {
       currentMode = 'mock';
       sourceLabel = 'mock';
       liveStartedAt = Date.now();
+      demoLoyaltyStore = makeLoyaltyStore();
+      demoLoyaltyStore.setConfig(loyaltyStore.snapshot().config);
       log.close();
       log = makeLog(dataDir, 'mock');
       const mockSink = (ev) => {
         recordLiveEvent(ev);
         broadcastRef(ev);
-        if (ev && ev.type !== 'system') {
-          const lres = loyaltyStore.onEvent(ev);
-          if (lres.earned > 0 || lres.redemption || lres.rankUp) {
-            broadcastRef({ type: 'loyalty-updated', loyalty: loyaltyStore.snapshot(50), ts: Date.now() });
+        if (ev && ev.type !== 'system' && demoLoyaltyStore) {
+          const lres = demoLoyaltyStore.onEvent(ev);
+          if (lres.changed || lres.earned > 0 || lres.redemption || lres.rankUp) {
+            broadcastRef({ type: 'loyalty-updated', loyalty: demoLoyaltyStore.snapshot(50), ts: Date.now() });
           }
           if (lres.redemption) runRedemptionEffect(lres.redemption);
         }
       };
       stopActiveSource = startMock(mockSink, log, currentMockRate);
+      broadcastRef({ type: 'loyalty-updated', loyalty: demoLoyaltyStore.snapshot(50), ts: Date.now() });
       broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
       console.log(`[source] mock mode started (${currentMockRate} events/sec) -> ${log.file}`);
     } else if (mode === 'tiktok') {
+      if (prevMode === 'mock') {
+        demoLoyaltyStore = null;
+        broadcastRef({ type: 'loyalty-updated', loyalty: loyaltyStore.snapshot(50), ts: Date.now() });
+      }
       if (!currentHandle) {
         currentMode = 'idle';
         liveStartedAt = null;
@@ -608,7 +615,10 @@ async function main() {
       currentMode = 'tiktok';
       log.close();
       log = makeLog(dataDir, currentHandle);
-      const emit = (event) => emitLiveEvent(event);
+      const emit = (event) => {
+        if (sourceEpoch !== myEpoch) return;
+        emitLiveEvent(event);
+      };
       console.log(`[source] connecting to @${currentHandle} (TikTok LIVE via EulerStream)...`);
       try {
         const { connect } = await import('./tiktok.js');
@@ -617,11 +627,18 @@ async function main() {
           status: (s) => emit({ type: 'system', text: s, ts: Date.now() }),
           signApiKey: currentKey || undefined,
         });
+        if (sourceEpoch !== myEpoch) {
+          try { conn && typeof conn.disconnect === 'function' && conn.disconnect(); } catch { /* ignore */ }
+          return { ok: false, stale: true, status: statusSnapshot() };
+        }
         stopActiveSource = () => conn && typeof conn.disconnect === 'function' && conn.disconnect();
         liveStartedAt = Date.now();
         announceSource('@' + currentHandle);
         console.log(`[source] connected to @${currentHandle} (room ${conn?.roomId ?? '?'})`);
       } catch (err) {
+        if (sourceEpoch !== myEpoch) {
+          return { ok: false, stale: true, status: statusSnapshot() };
+        }
         currentMode = 'idle';
         liveStartedAt = null;
         lastSourceError =
@@ -634,11 +651,26 @@ async function main() {
     } else {
       currentMode = 'idle';
       liveStartedAt = null;
+      if (prevMode === 'mock') {
+        demoLoyaltyStore = null;
+        broadcastRef({ type: 'loyalty-updated', loyalty: loyaltyStore.snapshot(50), ts: Date.now() });
+      }
       announceSource('idle');
       console.log('[source] switched to idle');
     }
 
-    if (saveConf) saveCurrentConf();
+    if (saveConf) {
+      const updates = {
+        mode: currentMode,
+        mock: currentMode === 'mock',
+        mockRate: currentMockRate,
+      };
+      if (mode === 'tiktok') {
+        updates.handle = currentHandle;
+        if (typeof key === 'string') updates.key = currentKey;
+      }
+      saveCurrentConf(updates);
+    }
 
     return { ok: true, status: statusSnapshot() };
   }
@@ -648,7 +680,7 @@ async function main() {
     port: args.port,
     host: LOOPBACK_HOST,
     stateStore,
-    loyaltyStore,
+    loyaltyStore: loyaltyProxy,
     sessionsDir,
     soundsDir,
     mediaDir,
@@ -699,7 +731,7 @@ async function main() {
       args.obs = `${host}:${port}`;
       args.obsPass = password;
       const res = await obsManager.connect({ host, port, password });
-      if (b.saveConf) saveCurrentConf();
+      if (b.saveConf) saveCurrentConf({ obs: `${host}:${port}`, obsPass: password });
       return { ok: res.ok, obs: res.status };
     },
     onAction(action) {
@@ -817,23 +849,22 @@ async function main() {
 
   // Boot initial event source. A failed live connect does NOT exit the bridge —
   // the UI still opens so the creator can inspect the error or start Mock Mode.
-  if (args.mock) {
+  const startupMode = resolveStartupMode(cli, conf);
+  if (startupMode === 'mock') {
     await switchSource({ mode: 'mock', mockRate: args.mockRate });
-  } else if (args.handle) {
+  } else if (startupMode === 'tiktok' && args.handle) {
     await switchSource({ mode: 'tiktok', handle: args.handle, key: args.key });
   } else {
     console.log('[source] idle — pick Mock Mode or enter a TikTok handle right in the app');
   }
 
   // Start Twitch / Kick / YouTube multi-platform chat listeners if configured
-  if (args.twitch) {
-    configurePlatform({ platform: 'twitch', channel: args.twitch }).catch(() => {});
-  }
-  if (args.kick) {
-    configurePlatform({ platform: 'kick', channel: args.kick }).catch(() => {});
-  }
-  if (args.youtube) {
-    configurePlatform({ platform: 'youtube', channel: args.youtube }).catch(() => {});
+  for (const platform of ['twitch', 'kick', 'youtube']) {
+    if (args[platform]) {
+      configurePlatform({ platform, channel: args[platform] }).catch((err) => {
+        console.warn(`[${platform}] startup connect failed: ${err && err.message ? err.message : err}`);
+      });
+    }
   }
 
   if (!args.noOpen && process.env.NO_BROWSER !== '1') {
