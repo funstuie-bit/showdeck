@@ -61,8 +61,8 @@ function readStore() {
 function writeStore(store) {
   try {
     localStorage.setItem(KEY, JSON.stringify(store));
-  } catch {
-    // storage unavailable — the caller's in-memory layers keep working
+  } catch (err) {
+    throw new Error('could not save template — browser storage is full or unavailable', { cause: err });
   }
 }
 
@@ -118,8 +118,7 @@ export function load(name) {
   const store = readStore();
   const key = sanitizeName(name);
   if (!Object.prototype.hasOwnProperty.call(store, key)) return null;
-  const clean = sanitizeLayers(store[key]);
-  return clean === null ? null : clean;
+  return sanitizeLayers(store[key]);
 }
 
 /**

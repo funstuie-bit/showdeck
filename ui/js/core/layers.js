@@ -23,9 +23,9 @@ export function newLayer(type) {
 export function resolveText(text, brand) {
   if (!text) return '';
   return String(text)
-    .replace(/\{brand\.name\}/g, brand?.name ?? '')
-    .replace(/\{brand\.tagline\}/g, brand?.tagline ?? '')
-    .replace(/\{brand\.accent\}/g, brand?.accent ?? '#e63946')
+    .replace(/\{brand\.name\}/g, () => (brand?.name ?? ''))
+    .replace(/\{brand\.tagline\}/g, () => (brand?.tagline ?? ''))
+    .replace(/\{brand\.accent\}/g, () => (brand?.accent ?? '#e63946'))
     .replace(/\{handle\.(\w+)\}/g, (m, k) => (brand?.handles?.[k] ?? ''));
 }
 
