@@ -983,7 +983,7 @@ export function resetCounters({ clearFeed = false } = {}) {
 
 // -- 1-Click Settings Backup & Restore --------------------------------------
 
-export function exportSettingsBackup() {
+export async function exportSettingsBackup() {
   let theme = 'slate';
   let monitorPrefs = null;
   try {
@@ -1015,7 +1015,21 @@ export function exportSettingsBackup() {
   const json = JSON.stringify(payload, null, 2) + '\n';
 
   if (window.__showdeckNative && typeof window.__showdeckNative.saveTextFile === 'function') {
-    window.__showdeckNative.saveTextFile(filename, json);
+    const nativeRes = await window.__showdeckNative.saveTextFile(filename, json);
+    if (nativeRes && typeof nativeRes === 'object') {
+      if (nativeRes.ok) {
+        const savedName = nativeRes.filename || filename;
+        addActionLog('exported settings backup: ' + savedName);
+        return { ok: true, filename: savedName, payload };
+      }
+      return {
+        ok: false,
+        cancelled: Boolean(nativeRes.cancelled),
+        error: nativeRes.cancelled ? 'Backup save cancelled.' : (nativeRes.error || 'Could not save backup file.'),
+        filename,
+        payload,
+      };
+    }
   } else {
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1028,7 +1042,7 @@ export function exportSettingsBackup() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   addActionLog('exported settings backup: ' + filename);
-  return { filename, payload };
+  return { ok: true, filename, payload };
 }
 
 export async function importSettingsBackup(rawText) {
@@ -1036,29 +1050,66 @@ export async function importSettingsBackup(rawText) {
   if (!parsed.ok) return parsed;
 
   const { statePatch, rules, loyaltyConfig, ui } = parsed.backup;
+  const summary = { ...parsed.summary };
+  const isHttp = location.protocol === 'http:' || location.protocol === 'https:';
+  const failures = [];
+  let appliedAny = false;
 
   if (statePatch && Object.keys(statePatch).length > 0) {
-    if (statePatch.brand) {
-      brandStore.save(statePatch.brand, { sync: false });
-      busEmit('brand:changed', brandStore.get());
+    let stateSynced = true;
+    if (isHttp) {
+      try {
+        const res = await fetch('/state', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify(statePatch),
+        });
+        if (!res.ok) {
+          stateSynced = false;
+          failures.push(`studio state (HTTP ${res.status})`);
+        }
+      } catch (err) {
+        stateSynced = false;
+        failures.push(`studio state (${err && err.message ? err.message : 'network error'})`);
+      }
     }
-    applyBridgeState(statePatch);
-    if (location.protocol === 'http:' || location.protocol === 'https:') {
-      await fetch('/state', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-        body: JSON.stringify(statePatch),
-      }).catch(() => {});
+    if (stateSynced) {
+      if (statePatch.brand) {
+        brandStore.save(statePatch.brand, { sync: false });
+        busEmit('brand:changed', brandStore.get());
+      }
+      applyBridgeState(statePatch);
+      appliedAny = true;
+    } else {
+      summary.hasBrand = false;
+      summary.hasGoals = false;
+      summary.hasModeration = false;
+      summary.hasHighlights = false;
+      summary.hasWheel = false;
+      summary.hasTimer = false;
+      summary.hasTts = false;
     }
   }
 
   if (Array.isArray(rules)) {
     state.rules = rules.map(sanitizeRule);
     writeRulesLocal(state.rules);
+    appliedAny = true;
   }
 
-  if (loyaltyConfig && (location.protocol === 'http:' || location.protocol === 'https:')) {
-    await updateLoyaltyConfig(loyaltyConfig).catch(() => {});
+  if (loyaltyConfig) {
+    if (isHttp) {
+      try {
+        await updateLoyaltyConfig(loyaltyConfig);
+        appliedAny = true;
+      } catch (err) {
+        summary.hasLoyalty = false;
+        failures.push(`loyalty config (${err && err.message ? err.message : 'request failed'})`);
+      }
+    } else {
+      summary.hasLoyalty = false;
+      failures.push('loyalty config (bridge offline)');
+    }
   }
 
   if (ui && ui.theme) {
@@ -1077,9 +1128,18 @@ export async function importSettingsBackup(rawText) {
     } catch { /* ignore */ }
   }
 
-  addActionLog('restored settings backup' + (parsed.summary.rulesCount ? ` (${parsed.summary.rulesCount} rules)` : ''));
   busEmit('session:updated', { kind: 'state' });
-  return { ok: true, summary: parsed.summary };
+
+  if (failures.length > 0) {
+    const msg = appliedAny
+      ? `Partially restored — failed to sync ${failures.join(' & ')}.`
+      : `Could not sync restored settings: ${failures.join(' & ')}.`;
+    addActionLog('backup restore warning: ' + msg);
+    return { ok: false, partial: appliedAny, error: msg, failures, summary };
+  }
+
+  addActionLog('restored settings backup' + (summary.rulesCount ? ` (${summary.rulesCount} rules)` : ''));
+  return { ok: true, summary };
 }
 
 // -- Bridge control APIs ----------------------------------------------------
