@@ -5,14 +5,13 @@
 
 import { registerTool, emitStatus } from '../main.js';
 import { on as busOn } from '../core/bus.js';
+import { MAX_REWARDS, REWARD_ID_MAX, normalizeRewardId } from '../core/loyalty-core.js';
 import {
-  initSession,
   getState,
   fetchAnalytics,
   refreshLoyalty,
   updateLoyaltyConfig,
   adjustViewerPoints,
-  redeemViewerReward,
   resetLoyaltyPoints,
 } from '../live/session.js';
 
@@ -254,7 +253,6 @@ registerTool('analytics', {
   group: 'POST',
   mount(el) {
     ensureStyles();
-    initSession();
 
     const s = getState();
     let analyticsData = null;
@@ -276,10 +274,9 @@ registerTool('analytics', {
     const lede = document.createElement('p');
     lede.className = 'lede';
     lede.textContent =
-      'Lifetime stream history built from your local session logs plus persistent viewer points, ranks, and !redeem rewards.';
+      'Recent stream history (up to the latest 30 local session logs) plus persistent viewer points, ranks, and !redeem rewards.';
     root.append(head, lede);
 
-    // KPI Row
     const kpiGrid = document.createElement('div');
     kpiGrid.className = 'an-kpis';
     function makeKpi(lbl) {
@@ -303,7 +300,6 @@ registerTool('analytics', {
     const kPeak = makeKpi('Peak Events/Min');
     root.appendChild(kpiGrid);
 
-    // Charts 2-col
     const chartsRow = document.createElement('div');
     chartsRow.className = 'an-2col';
 
@@ -344,8 +340,12 @@ registerTool('analytics', {
     resetPtsBtn.textContent = 'Reset all points';
     resetPtsBtn.addEventListener('click', async () => {
       if (!confirm('Reset all viewer points and redemption history?')) return;
-      await resetLoyaltyPoints();
-      emitStatus('loyalty points reset', 'warn');
+      try {
+        await resetLoyaltyPoints();
+        emitStatus('loyalty points reset', 'warn');
+      } catch (err) {
+        emitStatus('loyalty: reset failed — ' + (err?.message || 'request failed'), 'err');
+      }
     });
     lbHead.appendChild(resetPtsBtn);
     const lbTableWrap = document.createElement('div');
@@ -369,7 +369,10 @@ registerTool('analytics', {
       inp.step = '1';
       inp.style.width = '58px';
       inp.addEventListener('change', () => {
-        updateLoyaltyConfig({ [key]: Math.max(0, Number(inp.value) || 0) }).catch(() => {});
+        updateLoyaltyConfig({ [key]: Math.max(0, Number(inp.value) || 0) }).catch((err) => {
+          emitStatus('loyalty: could not update rate — ' + (err?.message || 'request failed'), 'err');
+          renderLoyalty();
+        });
       });
       wrap.append(document.createTextNode(lbl), inp);
       ratesRow.appendChild(wrap);
@@ -388,10 +391,12 @@ registerTool('analytics', {
     const rewIdIn = document.createElement('input');
     rewIdIn.className = 'an-input';
     rewIdIn.placeholder = 'cmd (e.g. dance)';
+    rewIdIn.maxLength = REWARD_ID_MAX;
     rewIdIn.style.width = '110px';
     const rewNameIn = document.createElement('input');
     rewNameIn.className = 'an-input';
     rewNameIn.placeholder = 'Reward name';
+    rewNameIn.maxLength = 48;
     rewNameIn.style.flex = '1';
     const rewCostIn = document.createElement('input');
     rewCostIn.className = 'an-input';
@@ -407,19 +412,36 @@ registerTool('analytics', {
     addRewBtn.textContent = '+ Add';
     addRewBtn.addEventListener('click', async () => {
       const cfg = (s.loyalty && s.loyalty.config) || { rewards: [] };
-      const id = rewIdIn.value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '');
+      const existing = cfg.rewards || [];
+      const id = normalizeRewardId(rewIdIn.value);
       const name = rewNameIn.value.trim() || id;
-      if (!id) return;
-      const next = [...(cfg.rewards || []), {
+      if (!id) {
+        emitStatus('loyalty: enter a reward command (letters, numbers, - or _)', 'warn');
+        return;
+      }
+      if (existing.length >= MAX_REWARDS) {
+        emitStatus(`loyalty: maximum of ${MAX_REWARDS} rewards reached — remove one first`, 'warn');
+        return;
+      }
+      if (existing.some((r) => normalizeRewardId(r.id) === id)) {
+        emitStatus(`loyalty: !redeem ${id} already exists`, 'warn');
+        return;
+      }
+      const next = [...existing, {
         id,
         name,
         cost: Math.max(1, Number(rewCostIn.value) || 100),
         action: rewActSel.value,
         alertText: `{user} redeemed ${name}!`,
       }];
-      await updateLoyaltyConfig({ rewards: next });
-      rewIdIn.value = '';
-      rewNameIn.value = '';
+      try {
+        await updateLoyaltyConfig({ rewards: next });
+        rewIdIn.value = '';
+        rewNameIn.value = '';
+        emitStatus(`loyalty: added !redeem ${id}`, 'ok');
+      } catch (err) {
+        emitStatus('loyalty: could not add reward — ' + (err?.message || 'request failed'), 'err');
+      }
     });
     addRewRow.append(rewIdIn, rewNameIn, rewCostIn, rewActSel, addRewBtn);
 
@@ -431,7 +453,6 @@ registerTool('analytics', {
     loyRow.append(lbCard, cfgCard);
     root.appendChild(loyRow);
 
-    // Recent Sessions Table
     const sessCard = document.createElement('div');
     sessCard.className = 'an-card';
     sessCard.innerHTML = '<div class="an-sec"><span>RECORDED STREAM SESSIONS (CLICK TO OPEN IN CLIPS)</span></div>';
@@ -454,7 +475,6 @@ registerTool('analytics', {
       trendWrap.replaceChildren(buildTrendSvg(d.sessions || []));
       hoursWrap.replaceChildren(buildHoursSvg(d.byHour || []));
 
-      // Platform mix bar
       platBar.replaceChildren();
       platLegend.replaceChildren();
       const entries = Object.entries(d.platforms || {}).sort((a, b) => b[1] - a[1]);
@@ -472,7 +492,6 @@ registerTool('analytics', {
         platLegend.appendChild(leg);
       }
 
-      // Sessions table
       sessWrap.replaceChildren();
       if (!d.sessions || d.sessions.length === 0) {
         const empty = document.createElement('div');
@@ -539,7 +558,9 @@ registerTool('analytics', {
           rm.className = 'an-btn sm';
           rm.textContent = '×';
           rm.addEventListener('click', () => {
-            updateLoyaltyConfig({ rewards: cfg.rewards.filter((_, i) => i !== idx) }).catch(() => {});
+            updateLoyaltyConfig({ rewards: cfg.rewards.filter((_, i) => i !== idx) }).catch((err) => {
+              emitStatus('loyalty: could not remove reward — ' + (err?.message || 'request failed'), 'err');
+            });
           });
           td5.appendChild(rm);
           tr.append(td1, td2, td3, td4, td5);
@@ -597,13 +618,21 @@ registerTool('analytics', {
           plus.type = 'button';
           plus.className = 'an-btn sm';
           plus.textContent = '+50';
-          plus.addEventListener('click', () => adjustViewerPoints(v.user, 50, v.platform).catch(() => {}));
+          plus.addEventListener('click', () => {
+            adjustViewerPoints(v.user, 50, v.platform).catch((err) => {
+              emitStatus('loyalty: could not adjust points — ' + (err?.message || 'request failed'), 'err');
+            });
+          });
           const minus = document.createElement('button');
           minus.type = 'button';
           minus.className = 'an-btn sm';
           minus.style.marginLeft = '4px';
           minus.textContent = '-50';
-          minus.addEventListener('click', () => adjustViewerPoints(v.user, -50, v.platform).catch(() => {}));
+          minus.addEventListener('click', () => {
+            adjustViewerPoints(v.user, -50, v.platform).catch((err) => {
+              emitStatus('loyalty: could not adjust points — ' + (err?.message || 'request failed'), 'err');
+            });
+          });
           tdA.append(plus, minus);
           tr.append(tdU, tdR, tdP, tdD, tdA);
           tb.appendChild(tr);
@@ -623,14 +652,22 @@ registerTool('analytics', {
     }
 
     async function loadAll() {
+      let fetched = null;
       try {
-        analyticsData = await fetchAnalytics();
-        renderAnalytics();
-      } catch {
-        // ignore if offline
+        fetched = await fetchAnalytics();
+      } catch (err) {
+        emitStatus('analytics: could not load session history — ' + (err?.message || 'offline'), 'warn');
       }
-      await refreshLoyalty();
-      renderLoyalty();
+      if (fetched) {
+        analyticsData = fetched;
+        renderAnalytics();
+      }
+      try {
+        await refreshLoyalty();
+        renderLoyalty();
+      } catch (err) {
+        emitStatus('loyalty: could not load points — ' + (err?.message || 'offline'), 'warn');
+      }
     }
 
     refreshBtn.addEventListener('click', loadAll);

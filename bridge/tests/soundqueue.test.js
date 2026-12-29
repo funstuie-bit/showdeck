@@ -56,8 +56,9 @@ test('interrupt clears the playing slot and the queue; the next pop gets the int
   assert.equal(item.mode, 'interrupt');
   assert.equal(q.size(), 0);
 
-  assert.equal(q.pop(T0 + 3999), null); // interrupt holds its own slot...
-  assert.equal(q.pop(T0 + 4000), null); // ...then nothing was left behind
+  q.push(clip('after', 1000));
+  assert.equal(q.pop(T0 + 3999), null); // interrupt holds its own 3000ms slot until T0+4000
+  assert.equal(q.pop(T0 + 4000).id, 'after'); // successor pops right at expiry (tests23)
 });
 
 test('durMs 300000 is capped: slotEnd = start + 120000 (maxClipMs wins)', () => {
