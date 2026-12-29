@@ -6,7 +6,6 @@ dist/
 .DS_Store
 
 # user settings: showdeck.conf can hold an EulerStream API key.
-# the shipped template is showdeck.conf.example (committed, all comments).
 showdeck.conf
 
 # safety check report artifact

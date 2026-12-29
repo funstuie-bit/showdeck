@@ -7,7 +7,7 @@ import * as brand from '../store/brand.js';
 import { cloneLayers, LAYER_TYPES } from '../core/layers.js';
 import { renderDOM } from '../core/render-dom.js';
 import { PRESETS, PRESET_META } from '../core/presets.js';
-import { mountLayerEditor } from '../core/editor-shell.js';
+import { mountLayerEditor, createJsonFilePicker } from '../core/editor-shell.js';
 
 const STORE_KEY = 'showdeck.overlays';
 const GROUP_ORDER = ['screens', 'lower-thirds', 'alerts', 'counters', 'frames'];
@@ -71,7 +71,12 @@ function readOverlays() {
 }
 
 function writeOverlays(store) {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); } catch { /* ignore */ }
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(store));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function downloadText(text, filename, type) {
@@ -87,12 +92,17 @@ function downloadText(text, filename, type) {
 }
 
 registerTool('overlay', {
-  title: 'Overlay',
-  group: 'MAKE',
   mount(panel) {
     ensureGalleryStyles();
 
     let galleryOpen = false;
+    let saveFailed = false;
+    function onBeforeUnload(e) {
+      if (!saveFailed) return;
+      e.preventDefault();
+      e.returnValue = '';
+    }
+    window.addEventListener('beforeunload', onBeforeUnload);
     function onEsc(e) {
       if (e.key === 'Escape') closeGallery();
     }
@@ -111,7 +121,10 @@ registerTool('overlay', {
       allowVertical: true,
       emitStatus,
       isModalOpen: () => galleryOpen,
-      onUnmount: closeGallery,
+      onUnmount() {
+        window.removeEventListener('beforeunload', onBeforeUnload);
+        closeGallery();
+      },
     });
 
     // Toolbar: Preset Gallery button
@@ -172,7 +185,12 @@ registerTool('overlay', {
       if (!name) { emitStatus('overlay: enter a layout name first', 'warn'); return; }
       const store = readOverlays();
       store[name] = cloneLayers(ed.getLayers());
-      writeOverlays(store);
+      if (!writeOverlays(store)) {
+        saveFailed = true;
+        emitStatus('overlay: could not save "' + name + '" — browser storage is full or unavailable', 'err');
+        return;
+      }
+      saveFailed = false;
       refreshSaved(name);
       emitStatus('overlay: saved "' + name + '"', 'ok');
     });
@@ -217,19 +235,7 @@ registerTool('overlay', {
       emitStatus('overlay: layout JSON downloaded', 'ok');
     });
 
-    const impIn = document.createElement('input');
-    impIn.type = 'file';
-    impIn.accept = 'application/json,.json';
-    impIn.className = 'ed-hidden';
-    const impBtn = document.createElement('button');
-    impBtn.type = 'button';
-    impBtn.className = 'ed-btn';
-    impBtn.textContent = 'Import JSON';
-    impBtn.addEventListener('click', () => impIn.click());
-    impIn.addEventListener('change', () => {
-      const f = impIn.files && impIn.files[0];
-      impIn.value = '';
-      if (!f) return;
+    const { button: impBtn, input: impIn } = createJsonFilePicker((f) => {
       f.text().then((txt) => {
         const data = JSON.parse(txt);
         const arr = Array.isArray(data) ? data : (data && Array.isArray(data.layers) ? data.layers : null);

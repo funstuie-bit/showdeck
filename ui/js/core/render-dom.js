@@ -15,7 +15,6 @@ export function renderDOM(layers, { w, h, brand }, container, { editable = false
   container.style.overflow = 'hidden';
   if (w) container.style.width = w + 'px';
   if (h) container.style.height = h + 'px';
-  const nodes = [];
   for (const l of sortLayers(layers)) {
     const el = document.createElement('div');
     el.dataset.layerId = l.id;
@@ -77,7 +76,5 @@ export function renderDOM(layers, { w, h, brand }, container, { editable = false
       el.style.borderRadius = ((l.radius ?? 0.01) * h) + 'px';
     }
     container.appendChild(el);
-    nodes.push({ id: l.id, el });
   }
-  return nodes;
 }

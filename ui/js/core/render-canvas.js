@@ -2,16 +2,41 @@
 // Supports text outline stroke, drop shadow, and backdrop pill.
 import { sortLayers, resolveText } from './layers.js';
 
-const imgCache = new Map(); // src -> HTMLImageElement after decode
+const MAX_IMG_CACHE = 40;
+const imgCache = new Map(); // src -> HTMLImageElement after decode (bounded LRU)
+
+function cacheGet(src) {
+  if (!imgCache.has(src)) return null;
+  const img = imgCache.get(src);
+  imgCache.delete(src);
+  imgCache.set(src, img);
+  return img;
+}
+
+function cacheSet(src, img) {
+  if (imgCache.has(src)) imgCache.delete(src);
+  imgCache.set(src, img);
+  while (imgCache.size > MAX_IMG_CACHE) {
+    const oldest = imgCache.keys().next().value;
+    imgCache.delete(oldest);
+  }
+}
+
+export function clearImageCache() {
+  imgCache.clear();
+}
 
 export function imagesReady(layers) {
   const jobs = [];
+  const pending = new Set();
   for (const l of layers) {
-    if (l.type === 'image' && l.src && !imgCache.has(l.src)) {
-      jobs.push(new Promise(res => {
+    if (l.type === 'image' && l.src) {
+      if (cacheGet(l.src) || pending.has(l.src)) continue;
+      pending.add(l.src);
+      jobs.push(new Promise((res, rej) => {
         const img = new Image();
-        img.onload = () => { imgCache.set(l.src, img); res(); };
-        img.onerror = () => { imgCache.set(l.src, null); res(); };
+        img.onload = () => { cacheSet(l.src, img); res(); };
+        img.onerror = () => rej(new Error('Failed to load image layer'));
         img.src = l.src;
       }));
     }
@@ -41,6 +66,11 @@ export function renderCanvas(layers, { w, h, brand }, canvas) {
     ctx.translate(cx, cy);
     if (l.rot) ctx.rotate((l.rot * Math.PI) / 180);
     if (l.type === 'text') {
+      // Clip to layer bounds to match render-dom.js overflow: hidden
+      ctx.beginPath();
+      ctx.rect(-lw / 2, -lh / 2, lw, lh);
+      ctx.clip();
+
       const fill = (l.accent && brand) ? brand.accent : (l.fill ?? '#ffffff');
       const size = Math.max(6, (l.size ?? 0.08) * h);
 
@@ -76,7 +106,7 @@ export function renderCanvas(layers, { w, h, brand }, canvas) {
       ctx.fillStyle = fill;
       lines.forEach((ln, i) => ctx.fillText(ln, textX, (i - (lines.length - 1) / 2) * lineH));
     } else if (l.type === 'image') {
-      const img = l.src ? imgCache.get(l.src) : null;
+      const img = l.src ? cacheGet(l.src) : null;
       if (img) {
         const scale = l.fit === 'contain'
           ? Math.min(lw / img.naturalWidth, lh / img.naturalHeight)
@@ -106,12 +136,27 @@ export async function exportPNG(layers, opts, filename) {
   const c = document.createElement('canvas');
   renderCanvas(layers, opts, c);
   const name = filename.endsWith('.png') ? filename : filename + '.png';
-  return new Promise(res => c.toBlob(blob => {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    res(blob);
-  }, 'image/png'));
+  return new Promise((res, rej) => {
+    try {
+      c.toBlob((blob) => {
+        if (!blob) {
+          rej(new Error('PNG encoding returned an empty blob'));
+          return;
+        }
+        try {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = name;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          res(blob);
+        } catch (err) {
+          rej(err);
+        }
+      }, 'image/png');
+    } catch (err) {
+      rej(err);
+    }
+  });
 }

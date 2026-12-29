@@ -9,8 +9,7 @@
 // the ticked entries — as showdeck-calendar.ics (Blob download,
 // text/calendar) via ../core/ics.js, which is pure and node-tested. The
 // exported text also lands in an on-page preview so it can be checked
-// without opening a calendar app. Scoped styles arrive via a <style>
-// element from this module — app.css is never touched.
+// without opening a calendar app.
 
 import { registerTool, emitStatus } from '../main.js';
 import { buildIcs } from '../core/ics.js';
@@ -56,11 +55,17 @@ function ensureStyles() {
   border-radius: 8px; overflow: hidden;
 }
 .cal-gutter {
-  position: relative; width: 46px; flex: none;
+  width: 46px; flex: none;
   border-right: 1px solid var(--border);
+  display: flex; flex-direction: column;
 }
+.cal-gutter-head {
+  padding: 4px 6px; font-size: 11px;
+  border-bottom: 1px solid var(--border);
+}
+.cal-gutter-slots { position: relative; }
 .cal-hour {
-  position: absolute; right: 6px; transform: translateY(-6px);
+  position: absolute; right: 6px;
   font-size: 10px; color: var(--muted);
 }
 .cal-day {
@@ -164,6 +169,12 @@ function minToTime(min) {
   return pad2(Math.floor(m / 60)) + ':' + pad2(m % 60);
 }
 
+function minToEndTime(min) {
+  const total = Math.max(0, Math.round(min));
+  const m = total % 1440;
+  return pad2(Math.floor(m / 60)) + ':' + pad2(m % 60) + (total >= 1440 ? ' (+1d)' : '');
+}
+
 // Weekday index (Mon=0) of a YYYY-MM-DD string, parsed as a local date.
 function dowIndex(dateIso) {
   const d = new Date(String(dateIso) + 'T00:00:00');
@@ -176,20 +187,27 @@ function newId() {
     : 'C' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
+let entriesCache = null;
+
 function loadEntries() {
+  if (entriesCache !== null) return entriesCache.map((en) => ({ ...en }));
   try {
     const raw = JSON.parse(localStorage.getItem(CAL_KEY));
-    return Array.isArray(raw) ? raw : [];
+    entriesCache = Array.isArray(raw) ? raw : [];
   } catch {
-    return [];
+    entriesCache = [];
   }
+  return entriesCache.map((en) => ({ ...en }));
 }
 
 function saveEntries(list) {
+  entriesCache = list.map((en) => ({ ...en }));
   try {
-    localStorage.setItem(CAL_KEY, JSON.stringify(list));
+    localStorage.setItem(CAL_KEY, JSON.stringify(entriesCache));
+    return true;
   } catch {
-    // storage blocked (private mode etc.) — the in-memory week still renders
+    // storage blocked (private mode etc.) — keep in-memory cache and report failure
+    return false;
   }
 }
 
@@ -209,7 +227,7 @@ function wireWindow() {
       Math.min(1440 - drag.durMin, drag.startMin + snapped)
     );
     drag.timeLabel.textContent =
-      minToTime(preview) + '-' + minToTime(preview + drag.durMin);
+      minToTime(preview) + '-' + minToEndTime(preview + drag.durMin);
   });
   window.addEventListener('pointerup', (e) => {
     if (!drag || !ctx) return;
@@ -225,9 +243,12 @@ function wireWindow() {
         hit.time = minToTime(
           Math.max(0, Math.min(1440 - durMin, d.startMin + snapped))
         );
-        saveEntries(entries);
+        const saved = saveEntries(entries);
         ctx.rerender();
-        emitStatus('moved to ' + hit.time, 'ok');
+        emitStatus(
+          saved ? 'moved to ' + hit.time : 'moved to ' + hit.time + ' (browser storage blocked)',
+          saved ? 'ok' : 'err'
+        );
       }
     }
     if (d.moved) {
@@ -249,13 +270,13 @@ function wireWindow() {
 
 // -- ics conversion -----------------------------------------------------------
 
-// One stored entry -> one ics event. dateOverride instantiates a weekly
-// entry on a concrete day of the visible week and suffixes the UID with the
-// date so every occurrence is unique.
-function entryToIcsEvent(en, dateOverride) {
-  const iso = dateOverride || String(en.date || '');
+// One stored entry -> one ics event. Weekly entries keep their stable series
+// UID and canonical start date so repeated weekly exports never duplicate
+// endless RRULE:FREQ=WEEKLY series across imports.
+function entryToIcsEvent(en) {
+  const iso = String(en.date || '');
   return {
-    id: en.id + (dateOverride ? '-' + iso.replace(/-/g, '') : ''),
+    id: en.id,
     title: en.title || 'Untitled',
     dateYYYYMMDD: iso.replace(/-/g, ''),
     timeHHMM: String(en.time || '12:00').replace(':', ''),
@@ -371,14 +392,6 @@ function mount(root) {
     editingId: null,
     suppressClick: false,
     days: [],
-    grid,
-    rangeEl,
-    countEl,
-    form,
-    formTitle,
-    fields: { title: fTitle, date: fDate, time: fTime, dur: fDur, desc: fDesc, weekly: fWeekly, del: fDel },
-    previewEl,
-    previewLabel,
     rerender,
   };
 
@@ -424,17 +437,20 @@ function mount(root) {
     const entries = loadEntries();
     grid.replaceChildren();
 
-    // hour gutter
+    // hour gutter (header spacer matches .cal-day-head so hour lines align)
     const gutter = el('div', 'cal-gutter');
-    gutter.style.height = DAY_PX + 'px';
+    gutter.appendChild(el('div', 'cal-gutter-head', '\u00A0'));
+    const gutterSlots = el('div', 'cal-gutter-slots');
+    gutterSlots.style.height = DAY_PX + 'px';
     for (let h = 0; h < 24; h += 2) {
       const lab = el('div', 'cal-hour', pad2(h) + ':00');
       lab.style.top = h * PX_PER_HOUR + 'px';
-      // center labels on their hour line, except the first, which would
-      // otherwise clip above the grid's top edge
+      // center labels on their hour line, except midnight (00:00), which sits
+      // flush at the top edge without clipping
       if (h > 0) lab.style.transform = 'translateY(-6px)';
-      gutter.appendChild(lab);
+      gutterSlots.appendChild(lab);
     }
+    gutter.appendChild(gutterSlots);
     grid.appendChild(gutter);
 
     let shown = 0;
@@ -485,7 +501,7 @@ function mount(root) {
         const timeLbl = el(
           'div',
           'cal-entry-time',
-          en.time + '-' + minToTime(startMin + durMin)
+          en.time + '-' + minToEndTime(startMin + durMin)
         );
         const titleEl = el('div', 'cal-entry-title', en.title || 'Untitled');
         block.append(check, titleEl, timeLbl);
@@ -593,21 +609,28 @@ function mount(root) {
     } else {
       entries.push(entry);
     }
-    saveEntries(entries);
-    form.hidden = true;
-    ctx.editingId = null;
-    rerender();
-    emitStatus('entry saved', 'ok');
+    const saved = saveEntries(entries);
+    if (saved) {
+      form.hidden = true;
+      ctx.editingId = null;
+      rerender();
+      emitStatus('entry saved', 'ok');
+    } else {
+      ctx.editingId = entry.id;
+      fDel.hidden = false;
+      rerender();
+      emitStatus('entry kept in memory (browser storage blocked)', 'err');
+    }
   }
 
   function deleteEntry() {
     if (!ctx.editingId) return;
-    saveEntries(loadEntries().filter(en => en.id !== ctx.editingId));
+    const saved = saveEntries(loadEntries().filter(en => en.id !== ctx.editingId));
     ctx.selected.delete(ctx.editingId);
     form.hidden = true;
     ctx.editingId = null;
     rerender();
-    emitStatus('entry deleted', 'ok');
+    emitStatus(saved ? 'entry deleted' : 'entry removed in memory (browser storage blocked)', saved ? 'ok' : 'err');
   }
 
   // -- exports ----
@@ -615,15 +638,15 @@ function mount(root) {
   function exportWeek() {
     const entries = loadEntries();
     const events = [];
+    const seenWeekly = new Set();
     for (const day of ctx.days) {
       for (const en of entries) {
         if (en.weekly) {
-          if (dowIndex(en.date) !== day.dow) continue;
-          // instantiate the recurring entry on this week's date; the UID
-          // gets a date suffix so each occurrence is unique
-          events.push(entryToIcsEvent(en, en.date === day.iso ? null : day.iso));
+          if (dowIndex(en.date) !== day.dow || seenWeekly.has(en.id)) continue;
+          seenWeekly.add(en.id);
+          events.push(entryToIcsEvent(en));
         } else if (en.date === day.iso) {
-          events.push(entryToIcsEvent(en, null));
+          events.push(entryToIcsEvent(en));
         }
       }
     }
@@ -641,7 +664,7 @@ function mount(root) {
       return;
     }
     runExport(
-      entries.map(en => entryToIcsEvent(en, null)),
+      entries.map(en => entryToIcsEvent(en)),
       ctx.selected.size + ' selected'
     );
   }

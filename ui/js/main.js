@@ -1,5 +1,5 @@
 // SHOWDECK — UI kernel: tool registry, hash router & Home Launchpad dashboard.
-// Plain ES modules, no build step, no network.
+// Plain ES modules, no build step.
 
 import { on as busOn } from './core/bus.js';
 import * as brandStore from './store/brand.js';
@@ -36,7 +36,7 @@ function setActiveNav(id) {
 function renderTodo(el) {
   const div = document.createElement('div');
   div.className = 'todo';
-  div.textContent = 'coming in a later phase';
+  div.textContent = 'This page could not be loaded. Pick a tool from the sidebar.';
   el.appendChild(div);
 }
 
@@ -84,9 +84,7 @@ async function render() {
 // -- Dynamic Studio Theme & ON AIR badge ----------------------------------
 
 function hexToRgb(hex) {
-  const m = String(hex || '').match(/^#?([0-9a-f]{6})$/i);
-  if (!m) return [230, 57, 70];
-  const n = parseInt(m[1], 16);
+  const n = parseInt(String(hex).slice(1), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
@@ -141,8 +139,7 @@ function applyTheme(mode) {
 function wireGlobalShellControls() {
   try { applyTheme(localStorage.getItem('showdeck.theme') || 'slate'); } catch { /* ignore */ }
   const themeBtn = document.getElementById('theme-toggle-btn');
-  if (themeBtn && !themeBtn.dataset.wired) {
-    themeBtn.dataset.wired = '1';
+  if (themeBtn) {
     themeBtn.addEventListener('click', () => {
       const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'slate' : 'light';
       try { localStorage.setItem('showdeck.theme', next); } catch { /* ignore */ }
@@ -154,19 +151,21 @@ function wireGlobalShellControls() {
   });
 
   const stopBtn = document.getElementById('sidebar-stop-btn');
-  if (stopBtn && !stopBtn.dataset.wired) {
-    stopBtn.dataset.wired = '1';
+  if (stopBtn) {
     stopBtn.addEventListener('click', async () => {
       stopBtn.disabled = true;
-      await switchBridgeSource({ mode: 'idle', saveConf: true });
-      stopBtn.disabled = false;
-      emitStatus('stream disconnected — standby', 'warn');
+      try {
+        const res = await switchBridgeSource({ mode: 'idle', saveConf: true });
+        if (res && res.ok) emitStatus('stream disconnected — standby', 'warn');
+        else emitStatus((res && res.error) || 'could not disconnect stream', 'err');
+      } finally {
+        stopBtn.disabled = false;
+      }
     });
   }
 
   const quitBtn = document.getElementById('quit-app-btn');
-  if (quitBtn && !quitBtn.dataset.wired) {
-    quitBtn.dataset.wired = '1';
+  if (quitBtn) {
     let armed = false;
     let disarmTimer = null;
     quitBtn.addEventListener('click', async () => {
@@ -185,9 +184,21 @@ function wireGlobalShellControls() {
       clearTimeout(disarmTimer);
       quitBtn.disabled = true;
       quitBtn.textContent = 'Stopping...';
+      let ok = false;
       try {
-        await fetch('/shutdown', { method: 'POST', headers: { 'X-Requested-With': 'showdeck' } });
-      } catch { /* server may exit before reply finishes */ }
+        const r = await fetch('/shutdown', { method: 'POST', headers: { 'X-Requested-With': 'showdeck' } });
+        ok = Boolean(r && r.ok);
+      } catch {
+        ok = false;
+      }
+      if (!ok) {
+        armed = false;
+        quitBtn.disabled = false;
+        quitBtn.classList.remove('confirm');
+        quitBtn.textContent = '⏻ Quit SHOWDECK';
+        emitStatus('could not stop SHOWDECK server — try again', 'err');
+        return;
+      }
       const overlay = document.createElement('div');
       overlay.className = 'shutdown-overlay';
       overlay.innerHTML =
@@ -206,7 +217,6 @@ busOn('session:updated', ({ kind }) => {
   if (kind === 'meta' || kind === 'status') updateOnAirBadge();
 });
 
-// Keep footer pill in sync globally
 busOn('bridge-status', (st) => {
   if (!st) return;
   const cls = st.state === 'live' ? 'ok' : st.state === 'retrying' ? 'warn' : 'err';
@@ -340,8 +350,6 @@ const TOOL_CARDS = [
 ];
 
 registerTool('home', {
-  title: 'Home',
-  group: 'HOME',
   mount(el) {
     ensureHomeStyles();
 
@@ -364,8 +372,6 @@ registerTool('home', {
     heroBtns.className = 'hm-hero-btns';
     const primaryBtn = document.createElement('button');
     primaryBtn.type = 'button';
-    primaryBtn.className = 'hm-btn primary';
-    primaryBtn.textContent = '▶ Try Demo Mode';
     const openLive = document.createElement('a');
     openLive.className = 'hm-btn';
     openLive.href = '#/live';
@@ -377,15 +383,18 @@ registerTool('home', {
     // Clear Active Stream / Demo Mode Banner (hidden when Standby)
     const activeBanner = document.createElement('div');
     activeBanner.className = 'hm-active-banner';
-    activeBanner.style.display = 'none';
     const activeInfo = document.createElement('div');
     const activeStopBtn = document.createElement('button');
     activeStopBtn.type = 'button';
     activeStopBtn.className = 'hm-btn danger';
     activeStopBtn.addEventListener('click', async () => {
       activeStopBtn.disabled = true;
-      await switchBridgeSource({ mode: 'idle', saveConf: true });
-      activeStopBtn.disabled = false;
+      try {
+        const res = await switchBridgeSource({ mode: 'idle', saveConf: true });
+        if (!res || !res.ok) emitStatus((res && res.error) || 'could not stop stream', 'err');
+      } finally {
+        activeStopBtn.disabled = false;
+      }
     });
     activeBanner.append(activeInfo, activeStopBtn);
     root.appendChild(activeBanner);
@@ -393,13 +402,18 @@ registerTool('home', {
     primaryBtn.addEventListener('click', async () => {
       const s = getState();
       primaryBtn.disabled = true;
-      if (s.meta.mode === 'mock' || s.meta.mode === 'tiktok') {
-        await switchBridgeSource({ mode: 'idle', saveConf: true });
-      } else {
-        await switchBridgeSource({ mode: 'mock', saveConf: false });
-        location.hash = '#/live';
+      try {
+        if (s.meta.mode === 'mock' || s.meta.mode === 'tiktok') {
+          const res = await switchBridgeSource({ mode: 'idle', saveConf: true });
+          if (!res || !res.ok) emitStatus((res && res.error) || 'could not stop stream', 'err');
+        } else {
+          const res = await switchBridgeSource({ mode: 'mock', saveConf: false });
+          if (res && res.ok) location.hash = '#/live';
+          else emitStatus((res && res.error) || 'could not start demo mode', 'err');
+        }
+      } finally {
+        primaryBtn.disabled = false;
       }
-      primaryBtn.disabled = false;
     });
 
     // Top 2-col: Quick Setup Guide + Pre-Stream Checklist
@@ -436,7 +450,6 @@ registerTool('home', {
     topGrid.append(guideCard, checkCard);
     root.appendChild(topGrid);
 
-    // Tool cards grid
     const toolsSec = document.createElement('div');
     toolsSec.className = 'hm-sec';
     toolsSec.textContent = 'ALL TOOLS';
@@ -460,7 +473,6 @@ registerTool('home', {
     }
     root.append(toolsSec, toolsGrid);
 
-    // Footer with bridge note + newbie exit button
     const foot = document.createElement('div');
     foot.className = 'hm-foot';
     const note = document.createElement('span');
@@ -488,7 +500,8 @@ registerTool('home', {
       note.textContent = ok
         ? 'Server stopped. You can close this tab now.'
         : 'Could not stop the bridge from here (it may already be gone).';
-      stopBtn.textContent = ok ? 'stopped' : 'stop failed';
+      stopBtn.textContent = ok ? 'stopped' : 'Stop failed — retry';
+      if (!ok) stopBtn.disabled = false;
     });
 
     foot.append(note, stopBtn);
@@ -504,7 +517,6 @@ registerTool('home', {
       const obsOk = s.obs.state === 'connected';
       const rulesOk = s.rules.length > 0;
 
-      // Update state-aware banner & hero button
       if (s.meta.mode === 'mock') {
         activeBanner.style.display = 'flex';
         activeBanner.className = 'hm-active-banner demo';
