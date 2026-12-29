@@ -152,13 +152,23 @@ function writeRulesLocal(rules) {
   try { localStorage.setItem(RULES_KEY, JSON.stringify(rules)); } catch { /* ignore */ }
 }
 
-function postState(partial) {
-  if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
-  fetch('/state', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-    body: JSON.stringify(partial),
-  }).catch(() => {});
+async function postState(partial) {
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') {
+    return { ok: true, localOnly: true };
+  }
+  try {
+    const res = await fetch('/state', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      body: JSON.stringify(partial),
+    });
+    if (res.status !== 204 && !res.ok) {
+      return { ok: false, error: 'HTTP ' + res.status };
+    }
+    return { ok: true, localOnly: false };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || 'network error' };
+  }
 }
 
 function isObsRoute() {
@@ -953,34 +963,45 @@ export async function featureComment(user, text, platform = '') {
   const autoHide = Number(state.moderation.featuredAutoHideSec) || 0;
   if (autoHide > 0) {
     featuredHideTimer = setTimeout(() => {
-      clearFeatured().catch(() => {});
+      clearFeatured().catch((err) => {
+        addActionLog('auto-hide featured failed: ' + (err && err.message ? err.message : err));
+      });
     }, autoHide * 1000);
   }
 }
 
 export async function clearFeatured() {
-  clearTimeout(featuredHideTimer);
   const res = await fetch('/featured', { method: 'DELETE' });
   if (res.status !== 204 && !res.ok) throw new Error('HTTP ' + res.status);
+  clearTimeout(featuredHideTimer);
   state.featured = null;
   addActionLog('cleared featured comment from overlay');
   busEmit('session:updated', { kind: 'featured' });
 }
 
 /** Send a private Producer -> Creator Cue to the Creator Monitor (never shown on OBS!). */
-export function sendProducerCue(text, level = 'info') {
+export async function sendProducerCue(text, level = 'info') {
   const clean = String(text || '').trim().slice(0, 220);
   if (!clean) return clearProducerCue();
-  state.producerCue = { text: clean, level, ts: Date.now() };
-  postState({ producerCue: state.producerCue });
-  addActionLog('cue → creator monitor: "' + clean + '"');
+  const payload = { text: clean, level, ts: Date.now() };
+  const res = await postState({ producerCue: payload });
+  if (!res.ok) {
+    addActionLog('cue failed (' + res.error + '): "' + clean + '"');
+    throw new Error(res.error || 'could not send cue');
+  }
+  state.producerCue = res.localOnly ? { ...payload, _localOnly: true } : payload;
+  addActionLog((res.localOnly ? 'cue (local preview): "' : 'cue sent to bridge: "') + clean + '"');
   busEmit('session:updated', { kind: 'cue' });
   return state.producerCue;
 }
 
-export function clearProducerCue() {
+export async function clearProducerCue() {
+  const res = await postState({ producerCue: null });
+  if (!res.ok) {
+    addActionLog('clear cue failed (' + res.error + ')');
+    throw new Error(res.error || 'could not clear cue');
+  }
   state.producerCue = null;
-  postState({ producerCue: null });
   addActionLog('cleared producer cue');
   busEmit('session:updated', { kind: 'cue' });
 }
