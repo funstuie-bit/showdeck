@@ -60,6 +60,12 @@ test('sanitizeSoundFilename: accepts safe audio extensions, rejects traversal & 
   assert.equal(sanitizeSoundFilename('../../etc/passwd'), null);
   assert.equal(sanitizeSoundFilename('evil.js'), null);
   assert.equal(sanitizeSoundFilename('.mp3'), null);
+  // Valid audio extension with traversal segments is flattened to a safe single-segment filename
+  assert.deepEqual(sanitizeSoundFilename('../../outside.mp3'), {
+    filename: 'outside.mp3',
+    id: 'outside',
+    ext: '.mp3',
+  });
 });
 
 test('buildGetSceneListRequest: op 6 GetSceneList shape', () => {
@@ -161,15 +167,21 @@ test('server integration: /state WS sync, /featured DELETE, /api/sounds, /api/se
     });
     assert.equal(withHdr.status, 200);
 
-    // Sessions list + fetch + traversal rejection
+    // Sessions list + fetch + traversal rejection against a real outside .jsonl file
+    writeFileSync(join(dir, 'outside.jsonl'), '{"type":"comment","text":"secret"}\n');
     const sessList = await (await fetch(base + '/api/sessions')).json();
     assert.equal(sessList.sessions.length, 1);
     assert.equal(sessList.sessions[0].name, '2026-12-18-mock.jsonl');
     const sessFile = await fetch(base + '/api/sessions/2026-12-18-mock.jsonl');
     assert.equal(sessFile.status, 200);
     assert.match(await sessFile.text(), /diamonds/);
-    const badSess = await fetch(base + '/api/sessions/..%2Fstate.json');
+    const badSess = await fetch(base + '/api/sessions/..%2Foutside.jsonl');
     assert.equal(badSess.status, 404);
+
+    // Real outside .wav file cannot be read through /sounds/ traversal
+    writeFileSync(join(dir, 'outside.wav'), 'RIFF0000WAVE');
+    const badSound = await fetch(base + '/sounds/..%2Foutside.wav');
+    assert.equal(badSound.status, 404);
 
     // Custom sounds upload, serve, delete
     const up = await fetch(base + '/api/sounds', {

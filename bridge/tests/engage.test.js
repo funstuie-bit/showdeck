@@ -138,6 +138,13 @@ test('sanitizeMediaFilename: allows safe image/video extensions, blocks scripts 
   assert.deepEqual(v, { filename: 'hype_clip.webm', id: 'hype_clip', ext: '.webm', kind: 'video' });
   assert.equal(sanitizeMediaFilename('../hack.html'), null);
   assert.equal(sanitizeMediaFilename('payload.js'), null);
+  // Valid media extension with traversal segments is flattened safely without path separators
+  assert.deepEqual(sanitizeMediaFilename('../secret.gif'), {
+    filename: 'secret.gif',
+    id: 'secret',
+    ext: '.gif',
+    kind: 'image',
+  });
 });
 
 test('widget-url: chat widget, chatTheme, wheel & timer round-trip cleanly', () => {
