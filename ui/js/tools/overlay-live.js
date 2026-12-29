@@ -105,6 +105,11 @@ body.obs-mode #panel {
   to   { opacity: 1; transform: none; }
 }
 .obs-gift-in { animation: obs-ticker-in 0.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes obs-featured-in {
+  from { opacity: 0; translate: 0 18px; scale: 0.95; }
+  to   { opacity: 1; translate: 0 0; scale: 1; }
+}
+.obs-featured-in { animation: obs-featured-in 0.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
 
 /* Live Chat Box (?widgets=chat) */
 .obs-chat {
@@ -226,6 +231,7 @@ body.obs-mode #panel {
 /* Gift Drop Leaderboard */
 .obs-board {
   position: absolute; right: 44px; top: 44px; width: 390px;
+  max-height: calc(100% - 88px); overflow: hidden;
   padding: 16px 20px; border-radius: 16px;
   background: rgba(12, 13, 18, 0.72);
   border: 2px solid rgba(255, 255, 255, 0.18);
@@ -303,12 +309,12 @@ body.obs-mode #panel {
 .obs-vertical .obs-chat { left: 42px; right: 150px; width: auto; top: 470px; max-height: 460px; }
 .obs-vertical .obs-gift { left: 42px; right: 150px; bottom: 560px; }
 .obs-vertical .obs-featured { left: 42px; right: 150px; bottom: 670px; transform: none; max-width: none; text-align: left; }
-.obs-vertical .obs-poll { left: 42px; right: 150px; width: auto; top: auto; bottom: 660px; }
+.obs-vertical .obs-poll { left: 42px; right: 150px; width: auto; top: auto; bottom: 920px; }
 .obs-vertical .obs-giveaway { top: 200px; width: 86%; }
 .obs-vertical .obs-race { left: 42px; right: 42px; width: auto; transform: none; top: 320px; bottom: auto; }
 .obs-vertical .obs-race-total { font-size: 52px; }
 .obs-vertical .obs-milestone { font-size: 76px; top: 44%; }
-.obs-vertical .obs-board { left: 42px; right: 42px; top: 210px; width: auto; }
+.obs-vertical .obs-board { left: 42px; right: 42px; top: 210px; width: auto; max-height: 980px; }
 .obs-vertical .obs-alert-card { min-width: 0; width: 88%; top: 38%; }
 .obs-vertical .obs-alert-main { font-size: 42px; }
 .obs-vertical .obs-timer-card { min-width: 0; width: 88%; padding: 28px 24px; }
@@ -893,9 +899,24 @@ registerTool('overlay-live', {
     pollCard.className = 'obs-poll';
     stage.appendChild(pollCard);
 
+    function updateVerticalStack() {
+      if (!isVertical) return;
+      const pollVisible = pollCard.style.display !== 'none';
+      const featuredVisible = featuredBox.style.display !== 'none';
+      if (pollVisible && featuredVisible) {
+        const featuredH = featuredBox.offsetHeight || 160;
+        pollCard.style.bottom = Math.max(920, 670 + featuredH + 24) + 'px';
+      } else if (pollVisible) {
+        pollCard.style.bottom = '670px';
+      } else {
+        pollCard.style.bottom = '';
+      }
+    }
+
     function renderPollOverlay(poll) {
       if (game || !poll || !poll.question || (!poll.active && !(poll.total > 0))) {
         pollCard.style.display = 'none';
+        updateVerticalStack();
         return;
       }
       pollCard.style.setProperty('--obs-accent', brand.accent || '#e63946');
@@ -932,6 +953,7 @@ registerTool('overlay-live', {
       foot.textContent = `${poll.total || 0} total vote${poll.total === 1 ? '' : 's'}`;
       pollCard.appendChild(foot);
       pollCard.style.display = 'block';
+      updateVerticalStack();
     }
 
     // Giveaway Overlay
@@ -1043,20 +1065,27 @@ registerTool('overlay-live', {
         `LIKES ${likesSum.toLocaleString()} / ${goals.likes.toLocaleString()}`;
     }
 
+    let lastFeaturedKey = '';
     function renderFeatured(item) {
       if (!item || !item.text) {
+        lastFeaturedKey = '';
         featuredBox.style.display = 'none';
+        updateVerticalStack();
         return;
       }
+      const key = JSON.stringify([item.platform || '', item.user || '', item.text || '', item.ts || 0]);
+      if (key === lastFeaturedKey && featuredBox.style.display !== 'none') return;
+      lastFeaturedKey = key;
       featuredUser.replaceChildren();
       const pb = makePlatformBadge(item.platform, 'obs-plat-badge');
       if (pb) featuredUser.appendChild(pb);
       featuredUser.appendChild(document.createTextNode(item.user || ''));
       featuredTextEl.textContent = String(item.text).slice(0, 300);
       featuredBox.style.display = '';
-      featuredBox.classList.remove('obs-gift-in');
+      featuredBox.classList.remove('obs-featured-in');
       void featuredBox.offsetWidth;
-      featuredBox.classList.add('obs-gift-in');
+      featuredBox.classList.add('obs-featured-in');
+      updateVerticalStack();
     }
 
     function retriggerGiftFade() {
@@ -1080,7 +1109,7 @@ registerTool('overlay-live', {
       t.textContent = String(ev.text || '').slice(0, 220);
       row.append(u, t);
       chatBox.appendChild(row);
-      const maxMsgs = Math.max(3, Math.min(12, params.max || 8));
+      const maxMsgs = Math.max(1, Math.min(60, Number(params.max) || 20));
       while (chatBox.children.length > maxMsgs) chatBox.removeChild(chatBox.firstChild);
     }
 
@@ -1201,6 +1230,11 @@ registerTool('overlay-live', {
       boardBox.append(boardTitle, boardList);
       stage.appendChild(boardBox);
 
+      const BOARD_PAGE_SIZE = 10;
+      let boardPage = 0;
+      let boardPageTimer = null;
+      disposers.push(() => { clearInterval(boardPageTimer); boardPageTimer = null; });
+
       function paintDropTheme() {
         boardBox.style.color = brand.textColor || '#ffffff';
         boardBox.style.borderColor = brand.accent || '#e63946';
@@ -1208,6 +1242,28 @@ registerTool('overlay-live', {
       function renderBoard() {
         boardList.replaceChildren();
         const rows = drop.top(boardN);
+        const totalPages = Math.max(1, Math.ceil(rows.length / BOARD_PAGE_SIZE));
+        if (boardPage >= totalPages) boardPage = 0;
+        boardTitle.textContent = totalPages > 1
+          ? `TOP GIFTERS · ${boardPage + 1}/${totalPages}`
+          : 'TOP GIFTERS';
+
+        if (totalPages > 1 && !boardPageTimer) {
+          boardPageTimer = setInterval(() => {
+            if (disposed || !stage.isConnected) {
+              clearInterval(boardPageTimer);
+              boardPageTimer = null;
+              return;
+            }
+            const curTotal = Math.max(1, Math.ceil(drop.top(boardN).length / BOARD_PAGE_SIZE));
+            boardPage = (boardPage + 1) % curTotal;
+            renderBoard();
+          }, 5000);
+        } else if (totalPages <= 1 && boardPageTimer) {
+          clearInterval(boardPageTimer);
+          boardPageTimer = null;
+        }
+
         if (rows.length === 0) {
           const empty = document.createElement('div');
           empty.className = 'obs-board-empty';
@@ -1216,12 +1272,15 @@ registerTool('overlay-live', {
           return;
         }
         const medals = ['🥇', '🥈', '🥉'];
-        rows.forEach((r, idx) => {
+        const start = boardPage * BOARD_PAGE_SIZE;
+        const slice = rows.slice(start, start + BOARD_PAGE_SIZE);
+        slice.forEach((r, idx) => {
+          const globalIdx = start + idx;
           const row = document.createElement('div');
           row.className = 'obs-board-row';
           const rank = document.createElement('span');
           rank.className = 'obs-board-rank';
-          rank.textContent = medals[idx] || String(idx + 1);
+          rank.textContent = medals[globalIdx] || String(globalIdx + 1);
           const user = document.createElement('span');
           user.className = 'obs-board-user';
           user.textContent = r.user;

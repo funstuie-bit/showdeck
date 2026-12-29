@@ -1608,6 +1608,11 @@ registerTool('live', {
         if (cb.checked) {
           if (!widgetState.widgets.includes(id)) widgetState.widgets.push(id);
         } else {
+          if (widgetState.widgets.length <= 1) {
+            cb.checked = true;
+            emitStatus('overlay: keep at least one widget selected', 'warn');
+            return;
+          }
           widgetState.widgets = widgetState.widgets.filter((x) => x !== id);
         }
         updateWidgetUrl();
@@ -1692,7 +1697,7 @@ registerTool('live', {
       const origin = (location.protocol === 'http:' || location.protocol === 'https:')
         ? location.origin
         : 'http://127.0.0.1:7777';
-      const allSelected = widgetState.widgets.length === WIDGET_LABELS.length || widgetState.widgets.length === 0;
+      const allSelected = widgetState.widgets.length === WIDGET_LABELS.length;
       return buildWidgetUrl(origin + '/#/overlay-live', {
         widgets: allSelected ? null : widgetState.widgets,
         theme: widgetState.theme,
