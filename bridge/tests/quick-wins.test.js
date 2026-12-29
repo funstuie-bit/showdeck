@@ -65,7 +65,7 @@ test('normBattle normalizes LINK_MIC_BATTLE start, LINK_MIC_ARMIES scores, and e
   assert.equal(armies.competitors[0].score, 500);
   assert.equal(armies.competitors[1].score, 310);
 
-  const ended = normBattle({ action: 4 }, 'update');
+  const ended = normBattle({ action: 5 }, 'update');
   assert.equal(ended.active, false);
   assert.equal(ended.status, 'end');
 });
