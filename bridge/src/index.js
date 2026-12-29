@@ -23,6 +23,7 @@ import { connectTwitch } from './twitch.js';
 import { connectKick } from './kick.js';
 import { connectYoutube } from './youtube.js';
 import { pickWheelSlice } from '../../ui/js/core/engage-core.js';
+import { mergeBattleState } from '../../ui/js/core/highlights-core.js';
 
 const DEFAULT_PORT = 7777;
 const DEFAULT_MOCK_RATE = 0.5; // events per second
@@ -285,30 +286,6 @@ async function main() {
   let liveLatestFollower = null;
   let liveRecentEvents = []; // chronological (oldest -> newest)
 
-  function mergeBattle(prev, ev) {
-    const incoming = Array.isArray(ev.competitors) ? ev.competitors : [];
-    const prevList = (prev && Array.isArray(prev.competitors)) ? prev.competitors : [];
-    let merged;
-    if (incoming.length > 0) {
-      merged = incoming.map((c, idx) => {
-        const match = prevList.find((p) => p.id && p.id === c.id) || prevList[idx];
-        return {
-          id: String(c.id || idx),
-          name: c.name || (match && match.name) || `Host ${idx + 1}`,
-          score: Math.max(0, Math.floor(Number(c.score) || 0)),
-        };
-      });
-    } else {
-      merged = prevList.map((p) => ({ ...p }));
-    }
-    return {
-      active: Boolean(ev.active),
-      status: ev.status || (ev.active ? 'update' : 'end'),
-      competitors: merged,
-      updatedAt: Number(ev.ts) || Date.now(),
-    };
-  }
-
   function resetLiveSession() {
     liveStats = { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0, viewers: 0, peakViewers: 0 };
     liveBattle = null;
@@ -328,7 +305,7 @@ async function main() {
         return; // keep telemetry lightweight; don't crowd recent chat/gifts buffer
       }
       case 'battle': {
-        liveBattle = mergeBattle(liveBattle, ev);
+        liveBattle = mergeBattleState(liveBattle, ev);
         return;
       }
       case 'gift': {

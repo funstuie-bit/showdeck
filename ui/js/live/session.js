@@ -12,6 +12,7 @@ import {
   pickWheelSlice,
   timerBumpForEvent,
 } from '../core/engage-core.js';
+import { mergeBattleState } from '../core/highlights-core.js';
 import { buildBackupPayload, parseBackupPayload } from '../core/backup-core.js';
 import * as brandStore from '../store/brand.js';
 import { startBridge, onEvent, sendAction, status as bridgeStatus } from './ws.js';
@@ -336,27 +337,6 @@ function runAction(a, ev) {
     default:
       addActionLog('unknown action ' + JSON.stringify(a) + via);
   }
-}
-
-function mergeBattleState(prev, ev) {
-  const prevList = (prev && Array.isArray(prev.competitors)) ? prev.competitors : [];
-  const incoming = Array.isArray(ev.competitors) ? ev.competitors : [];
-  const competitors = incoming.length > 0
-    ? incoming.map((c, idx) => {
-        const m = prevList.find((p) => p.id && p.id === c.id) || prevList[idx];
-        return {
-          id: String(c.id || idx),
-          name: c.name || (m && m.name) || `Host ${idx + 1}`,
-          score: Math.max(0, Math.floor(Number(c.score) || 0)),
-        };
-      })
-    : prevList.map((p) => ({ ...p }));
-  return {
-    active: Boolean(ev.active),
-    status: ev.status || (ev.active ? 'update' : 'end'),
-    competitors,
-    updatedAt: Number(ev.ts) || Date.now(),
-  };
 }
 
 function handleEvent(ev) {
