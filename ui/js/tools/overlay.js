@@ -3,6 +3,7 @@
 // 16:9 & 9:16 vertical TikTok canvas toggle, and multi-resolution PNG export.
 
 import { registerTool, emitStatus } from '../main.js';
+import { downloadText } from '../core/dom-utils.js';
 import * as brand from '../store/brand.js';
 import { cloneLayers, LAYER_TYPES } from '../core/layers.js';
 import { renderDOM } from '../core/render-dom.js';
@@ -77,18 +78,6 @@ function writeOverlays(store) {
   } catch {
     return false;
   }
-}
-
-function downloadText(text, filename, type) {
-  const blob = new Blob([text], { type: type + '; charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 registerTool('overlay', {
@@ -231,7 +220,7 @@ registerTool('overlay', {
     expJson.className = 'ed-btn';
     expJson.textContent = 'Export JSON';
     expJson.addEventListener('click', () => {
-      downloadText(JSON.stringify(ed.getLayers(), null, 2), 'showdeck-overlay.json', 'application/json');
+      downloadText(JSON.stringify(ed.getLayers(), null, 2), 'showdeck-overlay.json', 'application/json; charset=utf-8');
       emitStatus('overlay: layout JSON downloaded', 'ok');
     });
 

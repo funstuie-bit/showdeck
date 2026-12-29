@@ -13,6 +13,7 @@
 
 import { registerTool, emitStatus } from '../main.js';
 import { buildIcs } from '../core/ics.js';
+import { el, downloadText } from '../core/dom-utils.js';
 
 const CAL_KEY = 'showdeck.calendar';
 const PX_PER_HOUR = 48;
@@ -132,13 +133,6 @@ function ensureStyles() {
 }
 
 // -- helpers ----------------------------------------------------------------
-
-function el(tag, cls, text) {
-  const node = document.createElement(tag);
-  if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
-}
 
 function pad2(n) {
   return String(n).padStart(2, '0');
@@ -671,15 +665,7 @@ function mount(root) {
 
   function runExport(events, label) {
     const text = buildIcs(events);
-    const blob = new Blob([text], { type: 'text/calendar' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'showdeck-calendar.ics';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadText(text, 'showdeck-calendar.ics', 'text/calendar');
     previewLabel.textContent =
       'export preview - ' + label + ' (' + events.length + ' events, showdeck-calendar.ics)';
     previewEl.hidden = false;

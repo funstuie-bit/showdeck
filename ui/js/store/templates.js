@@ -10,6 +10,7 @@
 // dropped, missing ids are assigned — and callers always receive clones.
 
 import { LAYER_TYPES, cloneLayers } from '../core/layers.js';
+import { downloadJson } from '../core/dom-utils.js';
 
 const KEY = 'showdeck.templates';
 
@@ -64,20 +65,6 @@ function writeStore(store) {
   } catch (err) {
     throw new Error('could not save template — browser storage is full or unavailable', { cause: err });
   }
-}
-
-function downloadJSON(data, filename) {
-  const blob = new Blob([JSON.stringify(data, null, 2)], {
-    type: 'application/json',
-  });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // -- public API --------------------------------------------------------------
@@ -144,7 +131,7 @@ export function exportFile(name) {
   const store = readStore();
   const key = sanitizeName(name);
   if (!Object.prototype.hasOwnProperty.call(store, key)) return false;
-  downloadJSON({ name: key, layers: store[key] }, 'showdeck-template-' + key + '.json');
+  downloadJson({ name: key, layers: store[key] }, 'showdeck-template-' + key + '.json');
   return true;
 }
 

@@ -9,6 +9,7 @@
 
 import { registerTool, emitStatus } from '../main.js';
 import { get as getBrand } from '../store/brand.js';
+import { el } from '../core/dom-utils.js';
 import {
   PLATFORM_LIMITS,
   DEFAULT_FLAG_WORDS,
@@ -102,13 +103,6 @@ function ensureStyles() {
 }
 
 // -- helpers ----------------------------------------------------------------
-
-function el(tag, cls, text) {
-  const node = document.createElement(tag);
-  if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
-}
 
 async function copyText(text, okMsg) {
   if (!text) {
