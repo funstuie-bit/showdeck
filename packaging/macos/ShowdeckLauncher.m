@@ -1,8 +1,8 @@
 // SHOWDECK — Native macOS Desktop Window App (Cocoa + WKWebView).
 //
-// Runs the local SHOWDECK bridge (127.0.0.1:7777) inside a real native macOS
-// window with full multi-window support (e.g. pop-out Creator Monitor on a
-// second screen!).
+// Runs the local SHOWDECK bridge (127.0.0.1:<port>, default 7777) inside a real
+// native macOS window with full multi-window support (e.g. pop-out Creator
+// Monitor on a second screen!).
 //
 // Lifecycle guarantees:
 //   - Zero Dock bounce (native NSApplication + NSWindow).
@@ -14,9 +14,7 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
 
-static NSString * const kStudioURL  = @"http://127.0.0.1:7777";
-static NSString * const kMonitorURL = @"http://127.0.0.1:7777/#/monitor";
-static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
+static NSInteger const kDefaultPort = 7777;
 
 @interface ShowdeckAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate, WKScriptMessageHandler>
 @property (nonatomic, strong) NSWindow *mainWindow;
@@ -24,6 +22,7 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
 @property (nonatomic, strong) NSMutableArray<NSWindow *> *popupWindows;
 @property (nonatomic, strong) NSStatusItem *statusItem;
 @property (nonatomic, strong) NSTask *bridgeTask;
+@property (nonatomic, assign) NSInteger port;
 @property (nonatomic, assign) BOOL quitting;
 @end
 
@@ -33,14 +32,56 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
     self = [super init];
     if (self) {
         _popupWindows = [NSMutableArray array];
+        _port = [self resolveConfiguredPort];
     }
     return self;
+}
+
+- (NSString *)dataDirPath {
+    return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/SHOWDECK"];
+}
+
+- (NSInteger)resolveConfiguredPort {
+    NSString *confPath = [[self dataDirPath] stringByAppendingPathComponent:@"showdeck.conf"];
+    NSString *raw = [NSString stringWithContentsOfFile:confPath encoding:NSUTF8StringEncoding error:nil];
+    if (!raw.length) return kDefaultPort;
+
+    NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSCharacterSet *quotes = [NSCharacterSet characterSetWithCharactersInString:@"\"'"];
+    NSInteger resolved = kDefaultPort;
+    for (NSString *line in [raw componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+        NSString *trimmed = [line stringByTrimmingCharactersInSet:ws];
+        if (!trimmed.length || [trimmed hasPrefix:@"#"]) continue;
+        NSRange eq = [trimmed rangeOfString:@"="];
+        if (eq.location == NSNotFound) continue;
+        NSString *key = [[[trimmed substringToIndex:eq.location] stringByTrimmingCharactersInSet:ws] lowercaseString];
+        if (![key isEqualToString:@"port"]) continue;
+        NSString *val = [[[trimmed substringFromIndex:eq.location + 1] stringByTrimmingCharactersInSet:ws] stringByTrimmingCharactersInSet:quotes];
+        NSScanner *scanner = [NSScanner scannerWithString:val];
+        NSInteger parsed = 0;
+        if ([scanner scanInteger:&parsed] && scanner.isAtEnd && parsed >= 1 && parsed <= 65535) {
+            resolved = parsed;
+        }
+    }
+    return resolved;
+}
+
+- (NSString *)studioURL {
+    return [NSString stringWithFormat:@"http://127.0.0.1:%ld", (long)self.port];
+}
+
+- (NSString *)monitorURL {
+    return [NSString stringWithFormat:@"http://127.0.0.1:%ld/#/monitor", (long)self.port];
+}
+
+- (NSString *)statusURL {
+    return [NSString stringWithFormat:@"http://127.0.0.1:%ld/api/status", (long)self.port];
 }
 
 - (BOOL)isBridgeAlive:(NSTimeInterval)timeout {
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     __block BOOL alive = NO;
-    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:kStatusURL]];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[self statusURL]]];
     req.timeoutInterval = timeout;
     NSURLSessionDataTask *task = [[NSURLSession sharedSession]
         dataTaskWithRequest:req
@@ -127,7 +168,6 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
 - (void)setupMainMenu {
     NSMenu *mainMenu = [[NSMenu alloc] init];
 
-    // App menu
     NSMenuItem *appItem = [[NSMenuItem alloc] init];
     [mainMenu addItem:appItem];
     NSMenu *appMenu = [[NSMenu alloc] init];
@@ -153,7 +193,6 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
     [editMenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
     editItem.submenu = editMenu;
 
-    // Window menu
     NSMenuItem *winItem = [[NSMenuItem alloc] init];
     [mainMenu addItem:winItem];
     NSMenu *winMenu = [[NSMenu alloc] initWithTitle:@"Window"];
@@ -195,7 +234,7 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
                 }];
         [title appendAttributedString:dot];
         item.button.attributedTitle = title;
-        item.button.toolTip = @"SHOWDECK (127.0.0.1:7777)";
+        item.button.toolTip = [NSString stringWithFormat:@"SHOWDECK (127.0.0.1:%ld)", (long)self.port];
     }
 
     NSMenu *menu = [[NSMenu alloc] init];
@@ -233,13 +272,10 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
 
 - (void)focusMainWindow:(id)sender {
     [NSApp activateIgnoringOtherApps:YES];
-    if (self.mainWindow) {
-        [self.mainWindow makeKeyAndOrderFront:nil];
-    }
+    [self.mainWindow makeKeyAndOrderFront:nil];
 }
 
 - (void)openCreatorMonitor:(id)sender {
-    // Reuse existing Creator Monitor window if already open
     for (NSWindow *w in self.popupWindows) {
         if ([w.title containsString:@"Creator Monitor"]) {
             [NSApp activateIgnoringOtherApps:YES];
@@ -255,7 +291,7 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
                                          outWeb:&wv];
     [win center];
     [self.popupWindows addObject:win];
-    [wv loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:kMonitorURL]]];
+    [wv loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[self monitorURL]]]];
     [NSApp activateIgnoringOtherApps:YES];
     [win makeKeyAndOrderFront:nil];
 }
@@ -286,7 +322,7 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
 }
 
 - (void)openInExternalBrowser:(id)sender {
-    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:kStudioURL]];
+    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:[self studioURL]]];
 }
 
 - (void)stopBridge {
@@ -314,7 +350,7 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
     NSString *macOSDir = [bundle.executablePath stringByDeletingLastPathComponent];
     NSString *binPath = [macOSDir stringByAppendingPathComponent:@"showdeck-bin"];
     NSString *uiDir = [bundle.resourcePath stringByAppendingPathComponent:@"ui"];
-    NSString *dataDir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/SHOWDECK"];
+    NSString *dataDir = [self dataDirPath];
 
     [[NSFileManager defaultManager] createDirectoryAtPath:dataDir
                               withIntermediateDirectories:YES
@@ -360,16 +396,14 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
         if (!strongSelf) return;
         for (int i = 0; i < 50; i++) {
             if (strongSelf.quitting) return;
-            if ([strongSelf isBridgeAlive:0.25]) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [strongSelf.mainWebView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:kStudioURL]]];
-                });
-                return;
-            }
+            if ([strongSelf isBridgeAlive:0.25]) break;
             [NSThread sleepForTimeInterval:0.1];
         }
+        if (strongSelf.quitting) return;
+        NSURL *url = [NSURL URLWithString:[strongSelf studioURL]];
         dispatch_async(dispatch_get_main_queue(), ^{
-            [strongSelf.mainWebView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:kStudioURL]]];
+            if (strongSelf.quitting) return;
+            [strongSelf.mainWebView loadRequest:[NSURLRequest requestWithURL:url]];
         });
     });
 }
@@ -392,7 +426,6 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
     [self.mainWindow makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
 
-    // Show instant sleek dark splash while local bridge boots (~200ms).
     NSString *splash = @"<html><body style='margin:0;background:#141822;color:#a6b0c6;font-family:-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;flex-direction:column;gap:10px'><div style='font-size:24px;font-weight:800;letter-spacing:0.14em;color:#fff'>SHOWDECK<span style='color:#e63946'>.</span></div><div style='font-size:13px'>Starting local studio…</div></body></html>";
     [self.mainWebView loadHTMLString:splash baseURL:nil];
 
@@ -420,7 +453,6 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
 - (void)windowWillClose:(NSNotification *)notification {
     NSWindow *win = notification.object;
     if (win == self.mainWindow) {
-        // Closing the main SHOWDECK window cleanly quits the whole app & bridge!
         if (!self.quitting) {
             self.quitting = YES;
             for (NSWindow *w in [self.popupWindows copy]) {
