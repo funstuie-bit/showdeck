@@ -404,24 +404,24 @@ function handleEvent(ev) {
   busEmit('session:updated', { kind: 'event', event: enriched });
 }
 
+function hasBrandData(b) {
+  return Boolean(
+    b && (
+      b.name || b.tagline || b.logo ||
+      (b.accent && b.accent !== '#e63946') ||
+      Object.values(b.handles || {}).some(Boolean)
+    )
+  );
+}
+
 function applyBridgeState(remote) {
   if (!remote || typeof remote !== 'object') return;
   if (remote.brand) {
     const localBrand = brandStore.get();
-    const bridgeHasData = Boolean(
-      remote.brand.name || remote.brand.tagline || remote.brand.logo ||
-      (remote.brand.accent && remote.brand.accent !== '#e63946') ||
-      Object.values(remote.brand.handles || {}).some(Boolean)
-    );
-    const localHasData = Boolean(
-      localBrand.name || localBrand.tagline || localBrand.logo ||
-      (localBrand.accent && localBrand.accent !== '#e63946') ||
-      Object.values(localBrand.handles || {}).some(Boolean)
-    );
-    if (bridgeHasData) {
+    if (hasBrandData(remote.brand)) {
       brandStore.applyRemote(remote.brand);
       busEmit('brand:changed', brandStore.get());
-    } else if (localHasData) {
+    } else if (hasBrandData(localBrand)) {
       postState({ brand: localBrand });
     }
   }
