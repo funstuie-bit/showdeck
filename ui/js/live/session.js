@@ -1181,6 +1181,12 @@ export async function importSettingsBackup(rawText) {
       }
     } catch { /* ignore */ }
   }
+  if (ui && (ui.theme || ui.monitorPrefs)) {
+    busEmit('monitor:prefs', {
+      ...(ui.theme ? { theme: ui.theme } : {}),
+      ...(ui.monitorPrefs ? ui.monitorPrefs : {}),
+    });
+  }
 
   busEmit('session:updated', { kind: 'state' });
 
