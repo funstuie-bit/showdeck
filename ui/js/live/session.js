@@ -283,35 +283,40 @@ function runAction(a, ev) {
         ...(a.mediaUrl ? { mediaUrl: a.mediaUrl, mediaType: a.mediaType || 'image' } : {}),
       };
       showLocalAlert(payload);
-      sendAction(payload);
-      addActionLog('alert "' + payload.text + '"' + (a.mediaUrl ? ' + media' : '') + ' (sent to OBS)' + via);
+      const forwarded = sendAction(payload);
+      addActionLog(
+        'alert "' + payload.text + '"' +
+        (a.mediaUrl ? ' + media' : '') +
+        (forwarded ? ' (sent to OBS)' : ' (local only — bridge offline)') +
+        via
+      );
       break;
     }
     case 'obs': {
-      sendAction({ do: 'obs', scene: a.scene });
-      addActionLog('obs scene → ' + (a.scene || '?') + via);
+      const ok = sendAction({ do: 'obs', scene: a.scene });
+      addActionLog('obs scene → ' + (a.scene || '?') + (ok ? '' : ' (dropped — bridge offline)') + via);
       break;
     }
     case 'obs-source': {
-      sendAction({
+      const ok = sendAction({
         do: 'obs-source',
         scene: a.scene || state.obs.currentScene || '',
         source: a.source || '',
         enabled: a.enabled !== false,
         seconds: Number(a.seconds) || 0,
       });
-      addActionLog('obs source "' + (a.source || '?') + '"' + (a.seconds ? ` for ${a.seconds}s` : '') + via);
+      addActionLog('obs source "' + (a.source || '?') + '"' + (a.seconds ? ` for ${a.seconds}s` : '') + (ok ? '' : ' (dropped — bridge offline)') + via);
       break;
     }
     case 'obs-filter': {
-      sendAction({
+      const ok = sendAction({
         do: 'obs-filter',
         source: a.source || '',
         filter: a.filter || '',
         enabled: a.enabled !== false,
         seconds: Number(a.seconds) || 0,
       });
-      addActionLog('obs filter "' + (a.filter || '?') + '" on ' + (a.source || '?') + via);
+      addActionLog('obs filter "' + (a.filter || '?') + '" on ' + (a.source || '?') + (ok ? '' : ' (dropped — bridge offline)') + via);
       break;
     }
     case 'wheel': {
