@@ -700,10 +700,12 @@ export async function start({
     if (pathname === '/state') return serveState(req, res);
     if (pathname === '/api/status') {
       if (req.method !== 'GET') return sendText(res, 405, 'method not allowed');
+      const [sounds, media, sessions] = await Promise.all([
+        listSounds(),
+        listMedia(),
+        listSessions(),
+      ]);
       const info = typeof onStatus === 'function' ? await onStatus() : {};
-      const sounds = await listSounds();
-      const media = await listMedia();
-      const sessions = await listSessions();
       const loyalty = loyaltyStore ? loyaltyStore.snapshot(50) : null;
       return sendJson(res, 200, { ...info, sounds, media, sessions, loyalty, state: store.get() });
     }

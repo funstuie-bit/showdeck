@@ -3,13 +3,6 @@
 // Designed to be popped out onto a second screen facing the live creator
 // (or pinned Always-on-Top in Compact mode on a single screen) while an
 // admin/producer manages the stream from the Live Panel.
-//
-// Features:
-//   - Live Viewers, Stream Duration clock, Diamonds/Goal, Likes, Follows, Top Gifter
-//   - Active TikTok PK Battle tug-of-war bar (appears automatically during battles)
-//   - Private Producer Cue teleprompter banner (never shown on OBS!)
-//   - Auto-highlighted chat (questions ?, mentions/keywords, big gifts, coin drops)
-//   - Live chat search, Jump-to-Latest button, Pin on Top, Compact mode, Shortcuts
 
 import { registerTool } from '../main.js';
 import { get as getBrand, applyRemote as applyRemoteBrand } from '../store/brand.js';
@@ -17,55 +10,16 @@ import { on as busOn } from '../core/bus.js';
 import { startBridge, onEvent } from '../live/ws.js';
 import { checkModeration } from '../core/engage-core.js';
 import { classifyHighlight, matchesChatSearch, formatStreamDuration } from '../core/highlights-core.js';
+import { formatClock } from '../core/state-defaults.js';
+import { makePlatformBadge } from '../core/platform-badge.js';
 
 const FONT_SIZE_KEY = 'showdeck.monitor.fontSize';
 const COMPACT_KEY = 'showdeck.monitor.compact';
 const MAX_CHAT_ROWS = 80;
 const MAX_ACTIVITY_ROWS = 28;
 
-const PLAT_META = {
-  tiktok:    { tag: 'TT', bg: '#fe2c55', fg: '#ffffff' },
-  twitch:    { tag: 'TW', bg: '#9146ff', fg: '#ffffff' },
-  kick:      { tag: 'KK', bg: '#53fc18', fg: '#0a0f0a' },
-  youtube:   { tag: 'YT', bg: '#ff0000', fg: '#ffffff' },
-  instagram: { tag: 'IG', bg: '#e1306c', fg: '#ffffff' },
-  facebook:  { tag: 'FB', bg: '#1877f2', fg: '#ffffff' },
-  rumble:    { tag: 'RB', bg: '#85c742', fg: '#0a1205' },
-  custom:    { tag: 'EX', bg: '#38bdf8', fg: '#091118' },
-};
-
-let cleanupWired = false;
-
-function currentRoute() {
-  return location.hash.replace(/^#\/?/, '').split('?')[0].trim() || 'home';
-}
-
-function wireCleanup() {
-  if (cleanupWired) return;
-  cleanupWired = true;
-  window.addEventListener('hashchange', () => {
-    if (currentRoute() !== 'monitor') document.body.classList.remove('monitor-mode');
-  });
-}
-
 function makeBadge(platform) {
-  const m = PLAT_META[String(platform || '').toLowerCase()];
-  if (!m) return null;
-  const s = document.createElement('span');
-  s.className = 'cm-badge';
-  s.textContent = m.tag;
-  s.style.background = m.bg;
-  s.style.color = m.fg;
-  return s;
-}
-
-function fmtClock(sec) {
-  const s = Math.max(0, Math.floor(sec || 0));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const r = s % 60;
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(h)}:${pad(m)}:${pad(r)}`;
+  return makePlatformBadge(platform, 'cm-badge');
 }
 
 function ensureStyles() {
@@ -83,7 +37,6 @@ body.monitor-mode #panel {
 .cm-shell {
   display: flex; flex-direction: column; height: 100vh;
   background: var(--bg, #141822); color: var(--text, #f4f6fb);
-  --cm-chat-size: 22px;
 }
 
 /* Top Telemetry Strip */
@@ -138,6 +91,7 @@ body.monitor-mode #panel {
 }
 .cm-ctrl-btn:hover { border-color: var(--accent); color: var(--text-strong, #fff); }
 .cm-ctrl-btn.active { border-color: var(--accent); background: var(--accent-dim); color: var(--text-strong, #fff); }
+.cm-ctrl-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* PK Battle Bar */
 .cm-battle {
@@ -341,12 +295,8 @@ html[data-theme="light"] .cm-cue-text { color: #151926; }
 }
 
 registerTool('monitor', {
-  title: 'Creator Monitor',
-  group: 'LIVE',
   mount(el) {
     ensureStyles();
-    document.body.classList.add('monitor-mode');
-    wireCleanup();
     startBridge({ loyalty: false });
 
     let brand = getBrand();
@@ -364,10 +314,12 @@ registerTool('monitor', {
     let searchQuery = '';
     let autoScroll = true;
     let pinnedOnTop = false;
-    let compactMode = localStorage.getItem(COMPACT_KEY) === '1';
-
-    let fontSize = Number(localStorage.getItem(FONT_SIZE_KEY)) || 22;
-    fontSize = Math.max(16, Math.min(36, fontSize));
+    let compactMode = false;
+    let fontSize = 22;
+    try {
+      compactMode = localStorage.getItem(COMPACT_KEY) === '1';
+      fontSize = Math.max(16, Math.min(36, Number(localStorage.getItem(FONT_SIZE_KEY)) || 22));
+    } catch { /* ignore */ }
 
     const shell = document.createElement('div');
     shell.className = 'cm-shell' + (compactMode ? ' compact' : '');
@@ -384,7 +336,6 @@ registerTool('monitor', {
     chanEl.textContent = brand.name || 'CREATOR MONITOR';
     const pillEl = document.createElement('span');
     pillEl.className = 'cm-pill';
-    pillEl.textContent = 'STANDBY';
     brandWrap.append(chanEl, pillEl);
 
     const statsWrap = document.createElement('div');
@@ -397,7 +348,6 @@ registerTool('monitor', {
       k.textContent = label;
       const v = document.createElement('span');
       v.className = 'v';
-      v.textContent = '0';
       box.append(k, v);
       statsWrap.appendChild(box);
       return { box, k, v };
@@ -408,7 +358,6 @@ registerTool('monitor', {
     goalWrap.className = 'cm-stat cm-goal-wrap';
     const goalLbl = document.createElement('span');
     goalLbl.className = 'k';
-    goalLbl.textContent = 'GOAL 0%';
     const goalBar = document.createElement('div');
     goalBar.className = 'cm-goal-bar';
     const goalFill = document.createElement('div');
@@ -420,65 +369,67 @@ registerTool('monitor', {
     const stLikes = makeStat('Likes');
     const stFollows = makeStat('Follows');
     const stTop = makeStat('Top Gifter', 'cm-stat-top');
-    stTop.v.textContent = '—';
     stTop.v.style.fontSize = '17px';
 
     const ctrls = document.createElement('div');
     ctrls.className = 'cm-controls';
 
+    function ctrlBtn(text, title, onClick) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'cm-ctrl-btn';
+      b.textContent = text;
+      if (title) b.title = title;
+      if (onClick) b.addEventListener('click', onClick);
+      return b;
+    }
+
     const hasNativeFloat = Boolean(window.__showdeckNative && typeof window.__showdeckNative.setAlwaysOnTop === 'function');
-    const pinBtn = document.createElement('button');
-    pinBtn.type = 'button';
-    pinBtn.className = 'cm-ctrl-btn';
-    pinBtn.textContent = '📌 Pin';
-    pinBtn.title = hasNativeFloat
-      ? 'Keep Creator Monitor floating above other windows (shortcut: P)'
-      : 'Pin Always-on-Top works in the native SHOWDECK desktop app';
+    const pinBtn = ctrlBtn(
+      '📌 Pin',
+      hasNativeFloat
+        ? 'Keep Creator Monitor floating above other windows (shortcut: P)'
+        : 'Pin Always-on-Top works in the native SHOWDECK desktop app',
+      () => setPinState(!pinnedOnTop),
+    );
+    pinBtn.disabled = !hasNativeFloat;
     function setPinState(next) {
-      pinnedOnTop = Boolean(next);
+      if (!hasNativeFloat) return false;
+      const wanted = Boolean(next);
+      const ok = window.__showdeckNative.setAlwaysOnTop(wanted);
+      if (ok === false) return false;
+      pinnedOnTop = wanted;
       pinBtn.classList.toggle('active', pinnedOnTop);
       pinBtn.textContent = pinnedOnTop ? '📌 Pinned' : '📌 Pin';
-      if (hasNativeFloat) {
-        window.__showdeckNative.setAlwaysOnTop(pinnedOnTop);
-      }
+      return true;
     }
-    pinBtn.addEventListener('click', () => setPinState(!pinnedOnTop));
 
-    const compactBtn = document.createElement('button');
-    compactBtn.type = 'button';
-    compactBtn.className = 'cm-ctrl-btn' + (compactMode ? ' active' : '');
-    compactBtn.textContent = '◧ Compact';
-    compactBtn.title = 'Toggle single-column compact mode for floating on one screen (shortcut: C)';
-    function setCompactMode(next) {
+    const compactBtn = ctrlBtn(
+      '◧ Compact',
+      'Toggle single-column compact mode for floating on one screen (shortcut: C)',
+      () => setCompactMode(!compactMode),
+    );
+    compactBtn.classList.toggle('active', compactMode);
+    function setCompactMode(next, { persist = true } = {}) {
       compactMode = Boolean(next);
       shell.classList.toggle('compact', compactMode);
       compactBtn.classList.toggle('active', compactMode);
-      try { localStorage.setItem(COMPACT_KEY, compactMode ? '1' : '0'); } catch { /* ignore */ }
+      if (persist) {
+        try { localStorage.setItem(COMPACT_KEY, compactMode ? '1' : '0'); } catch { /* ignore */ }
+      }
     }
-    compactBtn.addEventListener('click', () => setCompactMode(!compactMode));
 
-    function setFontSize(next) {
-      fontSize = Math.max(16, Math.min(36, next));
+    function setFontSize(next, { persist = true } = {}) {
+      fontSize = Math.max(16, Math.min(36, Number(next) || 22));
       shell.style.setProperty('--cm-chat-size', fontSize + 'px');
-      try { localStorage.setItem(FONT_SIZE_KEY, String(fontSize)); } catch { /* ignore */ }
+      if (persist) {
+        try { localStorage.setItem(FONT_SIZE_KEY, String(fontSize)); } catch { /* ignore */ }
+      }
     }
-    const smBtn = document.createElement('button');
-    smBtn.type = 'button';
-    smBtn.className = 'cm-ctrl-btn';
-    smBtn.textContent = 'A-';
-    smBtn.title = 'Smaller chat text (shortcut: -)';
-    smBtn.addEventListener('click', () => setFontSize(fontSize - 2));
+    const smBtn = ctrlBtn('A-', 'Smaller chat text (shortcut: -)', () => setFontSize(fontSize - 2));
+    const lgBtn = ctrlBtn('A+', 'Larger chat text (shortcut: +)', () => setFontSize(fontSize + 2));
 
-    const lgBtn = document.createElement('button');
-    lgBtn.type = 'button';
-    lgBtn.className = 'cm-ctrl-btn';
-    lgBtn.textContent = 'A+';
-    lgBtn.title = 'Larger chat text (shortcut: +)';
-    lgBtn.addEventListener('click', () => setFontSize(fontSize + 2));
-
-    const themeBtn = document.createElement('button');
-    themeBtn.type = 'button';
-    themeBtn.className = 'cm-ctrl-btn';
+    const themeBtn = ctrlBtn('', 'Toggle light / slate theme');
     const syncMonTheme = () => {
       const isL = document.documentElement.getAttribute('data-theme') === 'light';
       themeBtn.textContent = isL ? '☾ Slate' : '☀ Light';
@@ -492,21 +443,11 @@ registerTool('monitor', {
       syncMonTheme();
     });
 
-    const fsBtn = document.createElement('button');
-    fsBtn.type = 'button';
-    fsBtn.className = 'cm-ctrl-btn';
-    fsBtn.textContent = '⛶';
-    fsBtn.title = 'Fullscreen (shortcut: F)';
-    fsBtn.addEventListener('click', () => {
+    const fsBtn = ctrlBtn('⛶', 'Fullscreen (shortcut: F)', () => {
       if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
       else document.exitFullscreen?.().catch(() => {});
     });
-
-    const helpBtn = document.createElement('button');
-    helpBtn.type = 'button';
-    helpBtn.className = 'cm-ctrl-btn';
-    helpBtn.textContent = '?';
-    helpBtn.title = 'Keyboard shortcuts';
+    const helpBtn = ctrlBtn('?', 'Keyboard shortcuts');
 
     ctrls.append(pinBtn, compactBtn, themeBtn, smBtn, lgBtn, fsBtn, helpBtn);
     topbar.append(brandWrap, statsWrap, ctrls);
@@ -543,7 +484,6 @@ registerTool('monitor', {
     battleTrack.className = 'cm-battle-track';
     const battleFillA = document.createElement('div');
     battleFillA.className = 'cm-battle-fill-a';
-    battleFillA.style.width = '50%';
     battleTrack.appendChild(battleFillA);
     battleBar.append(battleHead, battleTrack);
 
@@ -552,7 +492,6 @@ registerTool('monitor', {
     cueBar.className = 'cm-cue';
     const cueTag = document.createElement('span');
     cueTag.className = 'cm-cue-tag';
-    cueTag.textContent = 'PRODUCER CUE';
     const cueText = document.createElement('span');
     cueText.className = 'cm-cue-text';
     cueBar.append(cueTag, cueText);
@@ -598,10 +537,17 @@ registerTool('monitor', {
     pinnedDismiss.type = 'button';
     pinnedDismiss.className = 'cm-ctrl-btn';
     pinnedDismiss.textContent = 'Dismiss (Esc)';
-    pinnedDismiss.addEventListener('click', () => {
-      fetch('/featured', { method: 'DELETE' }).catch(() => {});
-      renderPinned(null);
-    });
+    async function dismissPinned() {
+      try {
+        const res = await fetch('/featured', { method: 'DELETE' });
+        if (res.status !== 204 && !res.ok) throw new Error('HTTP ' + res.status);
+        renderPinned(null);
+      } catch {
+        pinnedDismiss.textContent = 'Dismiss failed';
+        setTimeout(() => { pinnedDismiss.textContent = 'Dismiss (Esc)'; }, 1800);
+      }
+    }
+    pinnedDismiss.addEventListener('click', dismissPinned);
     pinnedKicker.append(pinnedKickerTxt, pinnedDismiss);
     const pinnedUser = document.createElement('div');
     pinnedUser.className = 'cm-pinned-user';
@@ -643,7 +589,6 @@ registerTool('monitor', {
     timerCard.className = 'cm-widget-card';
     const timerKicker = document.createElement('div');
     timerKicker.className = 'cm-rail-sec';
-    timerKicker.textContent = 'SUBATHON TIMER';
     const timerVal = document.createElement('div');
     timerVal.className = 'cm-timer-val';
     timerCard.append(timerKicker, timerVal);
@@ -775,7 +720,7 @@ registerTool('monitor', {
         ? Math.max(0, Math.ceil((timerState.endsAt - Date.now()) / 1000))
         : Math.max(0, Math.floor(timerState.remainingSec || 0));
       timerKicker.textContent = timerState.label || 'SUBATHON TIMER';
-      timerVal.textContent = fmtClock(rem);
+      timerVal.textContent = formatClock(rem || 0);
       timerCard.style.display = 'block';
     }
 
@@ -797,29 +742,19 @@ registerTool('monitor', {
       const b = makeBadge(ev.platform);
       if (b) row.appendChild(b);
 
+      const appendHlTag = (cls, text) => {
+        const tag = document.createElement('span');
+        tag.className = 'cm-hl-tag ' + cls;
+        tag.textContent = text;
+        row.appendChild(tag);
+      };
       if (hl.reasons.includes('big-gift')) {
-        const tag = document.createElement('span');
-        tag.className = 'cm-hl-tag gold';
-        tag.textContent = '★ BIG GIFT';
-        row.appendChild(tag);
+        appendHlTag('gold', '★ BIG GIFT');
       } else if (hl.reasons.includes('envelope')) {
-        const tag = document.createElement('span');
-        tag.className = 'cm-hl-tag gold';
-        tag.textContent = '🪙 COIN DROP';
-        row.appendChild(tag);
+        appendHlTag('gold', '🪙 COIN DROP');
       } else {
-        if (hl.reasons.includes('keyword')) {
-          const tag = document.createElement('span');
-          tag.className = 'cm-hl-tag kw';
-          tag.textContent = 'MENTION';
-          row.appendChild(tag);
-        }
-        if (hl.reasons.includes('question')) {
-          const tag = document.createElement('span');
-          tag.className = 'cm-hl-tag q';
-          tag.textContent = 'QUESTION';
-          row.appendChild(tag);
-        }
+        if (hl.reasons.includes('keyword')) appendHlTag('kw', 'MENTION');
+        if (hl.reasons.includes('question')) appendHlTag('q', 'QUESTION');
       }
 
       const u = document.createElement('span');
@@ -925,9 +860,42 @@ registerTool('monitor', {
       renderStats();
     }
 
-    const seenEvents = new Set();
+    const replaySigs = new Map();
+    let receivedWsHydrate = false;
+    let receivedLiveEvent = false;
     function evSig(ev) {
-      return `${ev.type}|${ev.ts || 0}|${ev.user || ''}|${ev.text || ev.gift || ev.coins || ''}`;
+      return `${ev.platform || ''}|${ev.type}|${ev.ts || 0}|${ev.user || ''}|${ev.text || ev.gift || ev.coins || ''}|${ev.diamonds || 0}|${ev.count || 0}`;
+    }
+
+    function processFeedEvent(ev, { replay = false, countGiftTotals = true } = {}) {
+      if (ev.type === 'comment') {
+        pushChatItem(ev);
+      } else if (ev.type === 'gift') {
+        const d = Number(ev.diamonds) || 0;
+        const u = ev.user || 'viewer';
+        if (countGiftTotals) {
+          const tot = (giftTotals.get(u) || 0) + d;
+          giftTotals.set(u, tot);
+          if (!replay && tot > topGifter.total) topGifter = { user: u, total: tot };
+        }
+        if (!replay) stats.diamonds += d;
+        const isBig = classifyHighlight(ev, highlights, brand.name).reasons.includes('big-gift');
+        prependActivity(isBig ? 'gift big-gift' : 'gift', `${u} sent ${ev.gift || 'Gift'} (${d.toLocaleString()} 💎)`, ev.platform);
+        if (isBig) pushChatItem(ev);
+        if (!replay) renderStats();
+      } else if (ev.type === 'envelope') {
+        prependActivity('gift big-gift', `🪙 ${ev.user || 'Someone'} dropped ${Number(ev.coins || 0).toLocaleString()} coins!`, ev.platform);
+        pushChatItem(ev);
+      } else if (ev.type === 'like' && !replay) {
+        stats.likes += Number(ev.count) || 0;
+        renderStats();
+      } else if (ev.type === 'follow') {
+        if (!replay) stats.follows += 1;
+        prependActivity('follow', `${ev.user || 'Someone'} followed!`, ev.platform);
+        if (!replay) renderStats();
+      } else if (ev.type === 'subscribe') {
+        prependActivity('gift', `${ev.user || 'Someone'} subscribed!`, ev.platform);
+      }
     }
 
     function applyHydration(sess) {
@@ -943,31 +911,28 @@ registerTool('monitor', {
         ? { user: sess.topGifter.user, total: Number(sess.topGifter.total) || 0 }
         : { user: '', total: 0 };
       giftTotals.clear();
-      seenEvents.clear();
+      const hasAuthoritativeTotals = Boolean(sess.giftTotals && typeof sess.giftTotals === 'object');
+      if (hasAuthoritativeTotals) {
+        for (const [u, tot] of Object.entries(sess.giftTotals)) {
+          const n = Number(tot) || 0;
+          if (n > 0) giftTotals.set(u, n);
+        }
+      }
+      replaySigs.clear();
       chatBuffer.length = 0;
 
       chatFeed.replaceChildren();
       actList.replaceChildren();
       const recent = Array.isArray(sess.recentEvents) ? sess.recentEvents : [];
       for (const ev of recent) {
-        seenEvents.add(evSig(ev));
-        if (ev.type === 'comment') {
-          pushChatItem(ev);
-        } else if (ev.type === 'gift') {
-          const d = Number(ev.diamonds) || 0;
-          const u = ev.user || 'viewer';
-          giftTotals.set(u, (giftTotals.get(u) || 0) + d);
-          const isBig = classifyHighlight(ev, highlights, brand.name).reasons.includes('big-gift');
-          prependActivity(isBig ? 'gift big-gift' : 'gift', `${u} sent ${ev.gift || 'Gift'} (${d.toLocaleString()} 💎)`, ev.platform);
-          if (isBig) pushChatItem(ev);
-        } else if (ev.type === 'envelope') {
-          prependActivity('gift big-gift', `🪙 ${ev.user || 'Someone'} dropped ${Number(ev.coins || 0).toLocaleString()} coins!`, ev.platform);
-          pushChatItem(ev);
-        } else if (ev.type === 'follow') {
-          prependActivity('follow', `${ev.user || 'Someone'} followed!`, ev.platform);
-        } else if (ev.type === 'subscribe') {
-          prependActivity('gift', `${ev.user || 'Someone'} subscribed!`, ev.platform);
+        if (ev.type !== 'like') {
+          const sig = evSig(ev);
+          replaySigs.set(sig, (replaySigs.get(sig) || 0) + 1);
         }
+        processFeedEvent(ev, { replay: true, countGiftTotals: !hasAuthoritativeTotals });
+      }
+      if (!hasAuthoritativeTotals && topGifter.user && topGifter.total > (giftTotals.get(topGifter.user) || 0)) {
+        giftTotals.set(topGifter.user, topGifter.total);
       }
       if (chatFeed.children.length === 0) chatFeed.appendChild(chatEmpty);
       if (actList.children.length === 0) actList.appendChild(actEmpty);
@@ -977,6 +942,7 @@ registerTool('monitor', {
 
     const offEv = onEvent((ev) => {
       if (!shell.isConnected) { offEv(); return; }
+      receivedLiveEvent = true;
       if (ev.type === 'viewers') {
         const v = Math.max(0, Math.floor(Number(ev.count) || 0));
         stats.viewers = v;
@@ -996,38 +962,16 @@ registerTool('monitor', {
         renderBattle({ active: Boolean(ev.active), competitors: merged });
         return;
       }
-      const sig = evSig(ev);
-      if (ev.type !== 'like' && seenEvents.has(sig)) return;
       if (ev.type !== 'like') {
-        seenEvents.add(sig);
-        if (seenEvents.size > 200) seenEvents.delete(seenEvents.values().next().value);
+        const sig = evSig(ev);
+        const pending = replaySigs.get(sig) || 0;
+        if (pending > 0) {
+          if (pending === 1) replaySigs.delete(sig);
+          else replaySigs.set(sig, pending - 1);
+          return;
+        }
       }
-      if (ev.type === 'comment') {
-        pushChatItem(ev);
-      } else if (ev.type === 'gift') {
-        const d = Number(ev.diamonds) || 0;
-        stats.diamonds += d;
-        const u = ev.user || 'viewer';
-        const tot = (giftTotals.get(u) || 0) + d;
-        giftTotals.set(u, tot);
-        if (tot > topGifter.total) topGifter = { user: u, total: tot };
-        const isBig = classifyHighlight(ev, highlights, brand.name).reasons.includes('big-gift');
-        prependActivity(isBig ? 'gift big-gift' : 'gift', `${u} sent ${ev.gift || 'Gift'} (${d.toLocaleString()} 💎)`, ev.platform);
-        if (isBig) pushChatItem(ev);
-        renderStats();
-      } else if (ev.type === 'envelope') {
-        prependActivity('gift big-gift', `🪙 ${ev.user || 'Someone'} dropped ${Number(ev.coins || 0).toLocaleString()} coins!`, ev.platform);
-        pushChatItem(ev);
-      } else if (ev.type === 'like') {
-        stats.likes += Number(ev.count) || 0;
-        renderStats();
-      } else if (ev.type === 'follow') {
-        stats.follows += 1;
-        prependActivity('follow', `${ev.user || 'Someone'} followed!`, ev.platform);
-        renderStats();
-      } else if (ev.type === 'subscribe') {
-        prependActivity('gift', `${ev.user || 'Someone'} subscribed!`, ev.platform);
-      }
+      processFeedEvent(ev, { replay: false, countGiftTotals: true });
     });
 
     // Keyboard shortcuts for Creator Monitor
@@ -1039,14 +983,10 @@ registerTool('monitor', {
       const inSearch = e.target === searchIn;
       if (e.key === 'Escape') {
         if (searchQuery || inSearch) {
-          searchIn.value = '';
-          searchQuery = '';
-          searchClearBtn.style.display = 'none';
+          searchClearBtn.click();
           searchIn.blur();
-          rebuildChatFeed();
         } else if (pinnedCard.style.display !== 'none') {
-          fetch('/featured', { method: 'DELETE' }).catch(() => {});
-          renderPinned(null);
+          pinnedDismiss.click();
         }
         return;
       }
@@ -1062,15 +1002,44 @@ registerTool('monitor', {
       } else if (e.key === '-') {
         setFontSize(fontSize - 2);
       } else if (e.key === 'p' || e.key === 'P') {
-        setPinState(!pinnedOnTop);
+        if (hasNativeFloat) setPinState(!pinnedOnTop);
       } else if (e.key === 'c' || e.key === 'C') {
         setCompactMode(!compactMode);
       } else if (e.key === 'f' || e.key === 'F') {
-        if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
-        else document.exitFullscreen?.().catch(() => {});
+        fsBtn.click();
       }
     }
     window.addEventListener('keydown', onKeyDown);
+
+    // Sync preferences restored in another window or backup without echoing back
+    function onStorage(e) {
+      if (!shell.isConnected) {
+        window.removeEventListener('storage', onStorage);
+        return;
+      }
+      if (e.key === FONT_SIZE_KEY || e.key === null) {
+        const raw = e.key === FONT_SIZE_KEY ? e.newValue : (() => { try { return localStorage.getItem(FONT_SIZE_KEY); } catch { return null; } })();
+        setFontSize(Number(raw) || 22, { persist: false });
+      }
+      if (e.key === COMPACT_KEY || e.key === null) {
+        const raw = e.key === COMPACT_KEY ? e.newValue : (() => { try { return localStorage.getItem(COMPACT_KEY); } catch { return null; } })();
+        setCompactMode(raw === '1', { persist: false });
+      }
+      if (e.key === 'showdeck.theme' || e.key === null) {
+        const next = e.key === 'showdeck.theme' ? e.newValue : (() => { try { return localStorage.getItem('showdeck.theme'); } catch { return null; } })();
+        if (next === 'light') document.documentElement.setAttribute('data-theme', 'light');
+        else document.documentElement.removeAttribute('data-theme');
+        syncMonTheme();
+      }
+    }
+    window.addEventListener('storage', onStorage);
+
+    const offPrefs = busOn('monitor:prefs', (prefs) => {
+      if (!shell.isConnected || !prefs || typeof prefs !== 'object') return;
+      if (Number.isFinite(Number(prefs.fontSize))) setFontSize(Number(prefs.fontSize), { persist: false });
+      if ('compact' in prefs) setCompactMode(Boolean(prefs.compact), { persist: false });
+      if (prefs.theme) syncMonTheme();
+    });
 
     // Sync Pin button if toggled from macOS Window menu
     function onFloatChanged(e) {
@@ -1086,6 +1055,7 @@ registerTool('monitor', {
 
     const offHydrate = busOn('session-hydrate', (sess) => {
       if (!shell.isConnected) { offHydrate(); return; }
+      receivedWsHydrate = true;
       applyHydration(sess);
     });
     const offState = busOn('bridge-state', (st) => {
@@ -1108,23 +1078,29 @@ registerTool('monitor', {
           if (!d || !shell.isConnected) return;
           applyMeta(d);
           if (d.state) applyRemoteState(d.state);
-          if (d.liveSession) applyHydration(d.liveSession);
+          if (d.liveSession && !receivedWsHydrate && !receivedLiveEvent) {
+            applyHydration(d.liveSession);
+          }
         })
         .catch(() => {});
     }
 
     renderPill();
     renderStats();
+    document.body.classList.add('monitor-mode');
 
     return () => {
+      document.body.classList.remove('monitor-mode');
       clearInterval(clockTick);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('storage', onStorage);
       window.removeEventListener('showdeck-float-changed', onFloatChanged);
       offEv();
       offHydrate();
       offState();
       offFeat();
       offMeta();
+      offPrefs();
     };
   },
 });

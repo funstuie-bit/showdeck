@@ -9,7 +9,7 @@
 
 import * as brand from '../store/brand.js';
 import { on as busOn } from './bus.js';
-import { push as histPush, undo as histUndo, redo as histRedo } from './history.js';
+import { createHistory } from './history.js';
 import { newLayer, sortLayers, cloneLayers, layerBox } from './layers.js';
 import { renderDOM, setLayerGeometry } from './render-dom.js';
 import { exportPNG } from './render-canvas.js';
@@ -46,7 +46,6 @@ function ensureStyles() {
   font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.14em;
   color: var(--muted); margin: 0 0 8px; text-transform: uppercase;
 }
-.ed-col .ed-section-label + .ed-section-label,
 .ed-gap-top { margin-top: 14px; }
 .ed-palette { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .ed-btn {
@@ -204,6 +203,24 @@ export function snapFraction(v, threshold = SNAP_THRESH) {
 }
 
 /**
+ * Shared hidden file input + button pair for importing a JSON file.
+ * Resets input.value before dispatching so re-selecting the same file works.
+ */
+export function createJsonFilePicker(onFile, label = 'Import JSON') {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'application/json,.json';
+  input.className = 'ed-hidden';
+  const button = btn('ed-btn', label, () => input.click());
+  input.addEventListener('change', () => {
+    const f = input.files && input.files[0];
+    input.value = '';
+    if (f) onFile(f);
+  });
+  return { button, input };
+}
+
+/**
  * Mount a full 3-column layer editor into `panel`.
  *
  * @param {HTMLElement} panel
@@ -227,6 +244,7 @@ export function mountLayerEditor(panel, opts) {
   const layersInRight = Boolean(opts.layersInRight);
   const emitStatus = opts.emitStatus || (() => {});
 
+  const hist = createHistory();
   let layers = cloneLayers(opts.initialLayers || []);
   let selId = null;
   let drag = null;
@@ -255,6 +273,7 @@ export function mountLayerEditor(panel, opts) {
     offBrand();
     for (const [target, type, fn, opt] of bound) target.removeEventListener(type, fn, opt);
     bound.length = 0;
+    hist.clear();
     if (typeof opts.onUnmount === 'function') opts.onUnmount();
   }
   function stillMounted() {
@@ -377,12 +396,14 @@ export function mountLayerEditor(panel, opts) {
     aspect = next === '9:16' ? '9:16' : '16:9';
     if (aspect16Btn) aspect16Btn.classList.toggle('active', aspect === '16:9');
     if (aspect9Btn) aspect9Btn.classList.toggle('active', aspect === '9:16');
-    if (szBtn) szBtn.style.display = aspect === '9:16' ? '' : 'none';
     if (aspect !== '9:16') showSafeZone = false;
+    if (szBtn) {
+      szBtn.style.display = aspect === '9:16' ? '' : 'none';
+      szBtn.classList.toggle('active', showSafeZone);
+    }
     stageWrap.classList.toggle('vertical', aspect === '9:16');
     renderStage();
     fitStage();
-    renderOverlayChrome();
   }
 
   // ---- Rendering ---------------------------------------------------------
@@ -623,7 +644,7 @@ export function mountLayerEditor(panel, opts) {
 
   // ---- History & Mutations -----------------------------------------------
   function commit() {
-    histPush(layers);
+    hist.push(layers);
     if (typeof opts.onAfterChange === 'function') opts.onAfterChange(layers);
   }
   function applyHist(fn, label) {
@@ -633,14 +654,12 @@ export function mountLayerEditor(panel, opts) {
     selId = null;
     renderAll();
   }
-  function doUndo() { applyHist(histUndo, 'undo'); }
-  function doRedo() { applyHist(histRedo, 'redo'); }
+  function doUndo() { applyHist(() => hist.undo(), 'undo'); }
+  function doRedo() { applyHist(() => hist.redo(), 'redo'); }
 
   function select(id) {
     selId = id;
-    renderStage();
-    renderList();
-    renderProps();
+    renderAll();
   }
 
   function removeLayer(id) {
@@ -867,7 +886,6 @@ export function mountLayerEditor(panel, opts) {
   fitStage();
 
   return {
-    root,
     unmount,
     toolbarSlot,
     leftTopSlot,
@@ -875,15 +893,11 @@ export function mountLayerEditor(panel, opts) {
     centerBottomSlot,
     getLayers: () => layers,
     setLayers,
-    getSelectedId: () => selId,
     select,
     addLayer,
-    removeLayer,
     commit,
     renderAll,
     renderStage,
-    renderList,
-    renderProps,
     setAspect,
     exportAt(w, h, filename) {
       return exportPNG(layers, { w, h, brand: brand.get() }, filename)

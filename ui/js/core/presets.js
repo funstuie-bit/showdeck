@@ -21,8 +21,6 @@
 export const PRESETS = {
   // == screens =============================================================
 
-  // Full-screen "hero" screen: small caps status label on top, big brand
-  // name, thin accent bar, tagline underneath.
   'starting-soon': [
     {
       id: 'ss-label', type: 'text', x: 0.5, y: 0.18, w: 0.6, h: 0.05,
@@ -77,7 +75,6 @@ export const PRESETS = {
     },
   ],
 
-  // Big countdown readout: small caps label, oversized timer, accent bar.
   'countdown': [
     {
       id: 'cd-label', type: 'text', x: 0.5, y: 0.33, w: 0.5, h: 0.045,
@@ -98,7 +95,6 @@ export const PRESETS = {
     },
   ],
 
-  // Sign-off screen: the whole frame dims to 35% black, big title, tagline.
   'stream-end': [
     {
       id: 'se-dim', type: 'rect', x: 0.5, y: 0.5, w: 1, h: 1,
@@ -121,8 +117,6 @@ export const PRESETS = {
 
   // == lower-thirds ========================================================
 
-  // Lower third: dark plate with an accent strip on its left edge and the
-  // brand name in bold, sitting in the bottom band of the frame.
   'just-chatting': [
     {
       id: 'jc-plate', type: 'rect', x: 0.27, y: 0.86, w: 0.46, h: 0.16,
@@ -142,9 +136,6 @@ export const PRESETS = {
     },
   ],
 
-  // Lower third, news-desk style: dark base plate with an accent strip
-  // along its bottom edge, name + tagline stacked on the plate, and a
-  // full-width ticker bar across the very bottom of the frame.
   'news-desk': [
     {
       id: 'nd-base', type: 'rect', x: 0.28, y: 0.84, w: 0.48, h: 0.12,
@@ -181,8 +172,6 @@ export const PRESETS = {
     },
   ],
 
-  // Interview lower third: a wider plate, accent edge on the left, name and
-  // role stacked — swap the role text per guest.
   'interview-third': [
     {
       id: 'it-plate', type: 'rect', x: 0.3, y: 0.88, w: 0.52, h: 0.14,
@@ -208,8 +197,6 @@ export const PRESETS = {
     },
   ],
 
-  // Just the ticker: one full-width bar across the very bottom with a
-  // single headline line on it.
   'ticker-only': [
     {
       id: 'to-bar', type: 'bars', x: 0.5, y: 0.965, w: 1, h: 0.05,
@@ -226,7 +213,6 @@ export const PRESETS = {
 
   // == alerts ==============================================================
 
-  // Follower thank-you: small caps label, big message, accent underline.
   'follow-alert': [
     {
       id: 'fa-label', type: 'text', x: 0.5, y: 0.415, w: 0.5, h: 0.045,
@@ -301,7 +287,6 @@ export const PRESETS = {
     },
   ],
 
-  // Giveaway / raid call to action: label, chat command line, accent bar.
   'giveaway-raid': [
     {
       id: 'gr-label', type: 'text', x: 0.5, y: 0.415, w: 0.5, h: 0.045,
@@ -312,7 +297,7 @@ export const PRESETS = {
     {
       id: 'gr-text', type: 'text', x: 0.5, y: 0.5, w: 0.8, h: 0.12,
       rot: 0, opacity: 1, z: 2,
-      text: 'Type !join in the chat', size: 0.075, fill: '#ffffff',
+      text: 'Type !enter in the chat', size: 0.075, fill: '#ffffff',
       accent: false, align: 'center', weight: 900,
     },
     {
@@ -324,7 +309,6 @@ export const PRESETS = {
 
   // == counters ============================================================
 
-  // Like-count headline over a thin full-width track bar.
   'like-goal': [
     {
       id: 'lg-label', type: 'text', x: 0.5, y: 0.48, w: 0.4, h: 0.04,
@@ -345,7 +329,6 @@ export const PRESETS = {
     },
   ],
 
-  // Same family as like-goal: follower count over the full-width track.
   'follower-goal': [
     {
       id: 'fg-label', type: 'text', x: 0.5, y: 0.48, w: 0.5, h: 0.04,
@@ -366,8 +349,6 @@ export const PRESETS = {
     },
   ],
 
-  // Bottom-left corner card: plate with an accent edge, TIP JAR label and
-  // a small tagline under it.
   'tip-jar': [
     {
       id: 'tj-plate', type: 'rect', x: 0.14, y: 0.9, w: 0.26, h: 0.14,
@@ -395,8 +376,6 @@ export const PRESETS = {
 
   // == frames ==============================================================
 
-  // Two-person scene: symmetric name plates with accent strips along their
-  // bottom edges, left and right of center.
   'podcast-2up': [
     {
       id: 'p2-l-plate', type: 'rect', x: 0.25, y: 0.9, w: 0.3, h: 0.1,
@@ -472,8 +451,6 @@ export const PRESETS = {
     },
   ],
 
-  // Full-width strip across the top of the frame with an accent underline
-  // and one status line.
   'banner-top': [
     {
       id: 'bt-plate', type: 'rect', x: 0.5, y: 0.05, w: 1, h: 0.1,
@@ -493,8 +470,6 @@ export const PRESETS = {
     },
   ],
 
-  // A tall plate hugging the left edge, sized for a chat column, with an
-  // accent edge and no text.
   'chat-plate': [
     {
       id: 'cp-plate', type: 'rect', x: 0.115, y: 0.5, w: 0.23, h: 0.9,

@@ -3,20 +3,14 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium, webkit } = require('playwright');
+const { installStaticRoutes } = require('./bench-static-route.cjs');
 
 async function measure(browser) {
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const root = path.resolve('ui');
-  await page.routeWebSocket('**/events*', () => {});
-  await page.route('**/*', route => {
-    const { pathname } = new URL(route.request().url());
-    if (pathname.startsWith('/api/')) return route.fulfill({ json: {} });
-    const file = path.resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
-    if (!file.startsWith(root + path.sep)) return route.abort();
-    return route.fulfill({ path: file });
-  });
+  await installStaticRoutes(page, root);
   await page.goto('http://127.0.0.1:7777/#/scene');
   await page.waitForSelector('.ed-stage');
 

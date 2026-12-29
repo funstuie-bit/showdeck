@@ -9,11 +9,19 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   buildCutScript,
   sanitizeLabel,
+  quoteShPath,
+  quoteBatPath,
 } from '../../ui/js/core/clips-core.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 test('two known clips produce the exact bat and sh text', () => {
   const clips = [
@@ -91,4 +99,44 @@ test('unusable clips are skipped; numbering follows kept clips', () => {
   const ffmpegLines = bat.split('\n').filter((l) => l.startsWith('ffmpeg -y'));
   assert.equal(ffmpegLines.length, 1);
   assert.ok(ffmpegLines[0].includes('clip-01-real.mp4'), bat);
+});
+
+test('core30: apostrophes in filenames quote safely and pass /bin/sh -n', () => {
+  const clips = [{ label: 'Funny Bit!', inSec: 10, outSec: 25 }];
+  const { bat, sh } = buildCutScript(clips, "Stu's recording.mp4");
+  assert.ok(sh.includes("'Stu'\\''s recording.mp4'"), sh);
+  assert.ok(bat.includes('"Stu\'s recording.mp4"'), bat);
+  // Real POSIX shell syntax verification
+  execFileSync('/bin/sh', ['-n'], { input: sh, stdio: ['pipe', 'pipe', 'pipe'] });
+});
+
+test('core30: platform-specific path validation rejects unsafe input per platform', () => {
+  const clips = [{ label: 'a', inSec: 1, outSec: 2 }];
+  assert.throws(() => quoteShPath('a\nb.mp4'), /line breaks/i);
+  assert.throws(() => quoteBatPath('bad"quote.mp4'), /quotes/i);
+  assert.throws(() => quoteBatPath('100%real.mp4'), /%/);
+  // Double quote is allowed in POSIX .sh when .bat is disabled
+  const shOnly = buildCutScript(clips, 'clip "1".mp4', 0, { bat: false, sh: true });
+  assert.equal(shOnly.bat, null);
+  assert.ok(shOnly.sh.includes('\'clip "1".mp4\''));
+  execFileSync('/bin/sh', ['-n'], { input: shOnly.sh, stdio: ['pipe', 'pipe', 'pipe'] });
+  // Rejected when .bat is requested
+  assert.throws(
+    () => buildCutScript(clips, 'clip "1".mp4', 0, { bat: true, sh: false }),
+    /\.bat/,
+  );
+});
+
+test('clips.js fixes tools40, tools41, tools43, tools44, tools19, tools20', () => {
+  const src = fs.readFileSync(path.resolve(__dirname, '../../ui/js/tools/clips.js'), 'utf8');
+  assert.equal(/live panel MARKER button/i.test(src), false, 'tools40: inaccurate MARKER copy removed');
+  assert.match(src, /momentBox\.textContent = '';/, 'tools41: clears stale moments on invalid log');
+  assert.match(src, /state\.offset = computeOffset[\s\S]{0,120}doFind\(\);/, 'tools41: ALIGN recomputes moments');
+  assert.match(src, /function finishCleanup\(/, 'tools43: unified capture cleanup');
+  assert.match(src, /video\.muted = origMuted;/, 'tools43: restores original muted state');
+  assert.equal(/setInterval\(/.test(src), false, 'tools19: polling interval removed');
+  assert.match(src, /replacingRecording/, 'tools44: distinguishes switching recordings');
+  assert.match(src, /invalidateGenerated\(\)/, 'tools44: invalidates stale generated output');
+  assert.equal(/className = 'cl-file'/.test(src), false, 'tools20: unused cl-file removed');
+  assert.equal(/className = 'cl-label'/.test(src), false, 'tools20: unused cl-label removed');
 });

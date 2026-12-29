@@ -5,9 +5,10 @@
 # nothing, phones nobody.
 #
 # Usage:  sh scripts/safety-check.unix.sh
-# Report: ./showdeck-safety-report.html (written where you run it from)
+# Report: showdeck-safety-report.html (written next to this script)
 
-REPORT="showdeck-safety-report.html"
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPORT="$SCRIPT_DIR/showdeck-safety-report.html"
 TMP=$(mktemp /tmp/showdeck-safety.XXXXXX)
 
 # Remote-control or tool ports that should never face the LAN.
@@ -22,18 +23,24 @@ OS=$(uname -s)
 
 if [ "$OS" = "Darwin" ]; then
   lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {
-    # NAME column like TCP 127.0.0.1:7777 (LISTEN) or TCP *:4455 (LISTEN)
+    # NAME column like 127.0.0.1:7777, *:4455, [::1]:7777, or TCP 127.0.0.1:7777 (LISTEN)
     name=$9; sub(/^TCP /, "", name); split(name, parts, " ");
-    ap=parts[1]; idx=index(ap, ":");
-    if (idx > 1) line=substr(ap,1,idx-1) "\t" substr(ap,idx+1) "\t" $1;
-    else if (idx == 1) line="*" "\t" substr(ap,2) "\t" $1;
-    else next;
+    ap=parts[1];
+    n=split(ap, a, ":");
+    if (n < 2) next;
+    port=a[n];
+    addr=a[1]; for (i=2; i<n; i++) addr=addr ":" a[i];
+    if (addr ~ /^\[.*\]$/) addr=substr(addr, 2, length(addr)-2);
+    if (addr == "") addr="*";
+    line=addr "\t" port "\t" $1;
     if (!seen[line]++) print line;   # dedupe dual-stack / multi-fd rows
   }' > "$TMP"
 elif command -v ss >/dev/null 2>&1; then
   ss -tlnp 2>/dev/null | awk 'NR>1 {
-    n=split($4, a, ":"); port=a[n];
+    n=split($4, a, ":"); if (n < 2) next; port=a[n];
     addr=a[1]; for (i=2; i<n; i++) addr=addr ":" a[i];
+    if (addr ~ /^\[.*\]$/) addr=substr(addr, 2, length(addr)-2);
+    if (addr == "") addr="*";
     proc="-";
     if (match($0, /users:\(\(\("[^"]+"/)) {
       s=substr($0, RSTART+11); split(s, m, "\""); proc=m[1];
@@ -52,10 +59,13 @@ risk_hits=0
 while IFS="$(printf '\t')" read -r addr port proc; do
   [ -z "$addr" ] && continue
   case "$addr" in
-    127.0.0.1|\:*\:1|localhost)
+    127.0.0.1|::1|localhost)
       class="FINE" ;;
-    \*)
+    \*|0.0.0.0)
       addr="0.0.0.0 (all interfaces)"
+      class="CHECK" ;;
+    ::)
+      addr=":: (all interfaces)"
       class="CHECK" ;;
     *)
       class="CHECK" ;;
