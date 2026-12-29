@@ -2,8 +2,6 @@
 // Strictly loopback: only posts to http://127.0.0.1:<port>/api/ingest.
 
 let sentCount = 0;
-let lastOk = false;
-let lastErr = '';
 
 async function getSettings() {
   const data = await chrome.storage.local.get({ enabled: true, port: 7777 });
@@ -27,13 +25,9 @@ async function sendToBridge(ev) {
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     sentCount += 1;
-    lastOk = true;
-    lastErr = '';
     return { ok: true, sentCount };
   } catch (err) {
-    lastOk = false;
-    lastErr = err && err.message ? err.message : 'Bridge offline';
-    return { ok: false, error: lastErr };
+    return { ok: false, error: err && err.message ? err.message : 'Bridge offline' };
   }
 }
 
@@ -52,7 +46,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       } catch {
         bridgeLive = false;
       }
-      sendResponse({ enabled, port, sentCount, bridgeLive, lastOk, lastErr });
+      sendResponse({ enabled, port, sentCount, bridgeLive });
     });
     return true;
   }
