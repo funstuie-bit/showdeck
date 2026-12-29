@@ -269,9 +269,9 @@ async function main() {
     kick: { state: 'disconnected', channel: args.kick || '', error: null },
     youtube: { state: 'disconnected', channel: args.youtube || '', error: null },
   };
-  let twitchConn = null;
-  let kickConn = null;
-  let youtubeConn = null;
+  const platformConns = { twitch: null, kick: null, youtube: null };
+  const platformEpochs = { twitch: 0, kick: 0, youtube: 0 };
+  let sourceEpoch = 0;
 
   let broadcastRef = () => 0;
 
@@ -365,22 +365,19 @@ async function main() {
     }
   }
 
+  function closePlatformConn(p) {
+    if (platformConns[p]) {
+      try { platformConns[p].disconnect(); } catch { /* ignore */ }
+      platformConns[p] = null;
+    }
+  }
+
   function stopAllPlatforms() {
-    if (twitchConn) {
-      try { twitchConn.disconnect(); } catch { /* ignore */ }
-      twitchConn = null;
+    for (const p of ['twitch', 'kick', 'youtube']) {
+      platformEpochs[p] += 1;
+      closePlatformConn(p);
+      platformsState[p].state = 'disconnected';
     }
-    if (kickConn) {
-      try { kickConn.disconnect(); } catch { /* ignore */ }
-      kickConn = null;
-    }
-    if (youtubeConn) {
-      try { youtubeConn.disconnect(); } catch { /* ignore */ }
-      youtubeConn = null;
-    }
-    platformsState.twitch.state = 'disconnected';
-    platformsState.kick.state = 'disconnected';
-    platformsState.youtube.state = 'disconnected';
   }
 
   function statusSnapshot() {
@@ -471,24 +468,34 @@ async function main() {
     }
   }
 
+  const PLATFORM_CONNECTORS = {
+    twitch: {
+      connect: (ch, hooks) => connectTwitch(ch, hooks),
+      label: (ch) => `[twitch] joining #${ch}`,
+      channelOf: (ch) => ch,
+    },
+    youtube: {
+      connect: (ch, hooks) => connectYoutube(ch, hooks),
+      label: (ch, conn) => `[youtube] connected to live chat: ${conn.channel}`,
+      channelOf: (ch, conn) => conn.channel || ch,
+    },
+    kick: {
+      connect: (ch, hooks) => connectKick(ch, hooks),
+      label: (ch, conn) => `[kick] subscribed to ${ch} (chatroom ${conn.chatroomId})`,
+      channelOf: (ch) => ch,
+    },
+  };
+
   async function configurePlatform({ platform, channel, action, saveConf } = {}) {
     const p = String(platform || '').toLowerCase();
-    if (p !== 'twitch' && p !== 'kick' && p !== 'youtube') {
+    const spec = PLATFORM_CONNECTORS[p];
+    if (!spec) {
       return { ok: false, error: 'Unsupported platform (use twitch, kick, or youtube)', status: statusSnapshot() };
     }
+    const myEpoch = ++platformEpochs[p];
+    closePlatformConn(p);
+
     if (action === 'disconnect' || !String(channel || '').trim()) {
-      if (p === 'twitch' && twitchConn) {
-        try { twitchConn.disconnect(); } catch { /* ignore */ }
-        twitchConn = null;
-      }
-      if (p === 'kick' && kickConn) {
-        try { kickConn.disconnect(); } catch { /* ignore */ }
-        kickConn = null;
-      }
-      if (p === 'youtube' && youtubeConn) {
-        try { youtubeConn.disconnect(); } catch { /* ignore */ }
-        youtubeConn = null;
-      }
       platformsState[p] = { state: 'disconnected', channel: '', error: null };
       if (saveConf) saveCurrentConf({ [p]: '' });
       broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
@@ -500,74 +507,36 @@ async function main() {
     platformsState[p] = { state: 'connecting', channel: clean, error: null };
     broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
 
-    if (p === 'twitch') {
-      if (twitchConn) {
-        try { twitchConn.disconnect(); } catch { /* ignore */ }
-        twitchConn = null;
-      }
-      try {
-        twitchConn = connectTwitch(clean, {
-          emit: emitLiveEvent,
-          status(st) {
-            platformsState.twitch.state = st;
-            broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
-          },
-        });
-        console.log(`[twitch] joining #${clean}`);
-        if (saveConf) saveCurrentConf({ twitch: clean });
-        return { ok: true, status: statusSnapshot() };
-      } catch (err) {
-        const msg = err && err.message ? err.message : String(err);
-        platformsState.twitch = { state: 'error', channel: clean, error: msg };
+    const hooks = {
+      emit: (ev) => {
+        if (platformEpochs[p] !== myEpoch) return;
+        emitLiveEvent(ev);
+      },
+      status: (st) => {
+        if (platformEpochs[p] !== myEpoch) return;
+        platformsState[p].state = st;
         broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
-        return { ok: false, error: msg, status: statusSnapshot() };
-      }
-    }
+      },
+    };
 
-    if (p === 'youtube') {
-      if (youtubeConn) {
-        try { youtubeConn.disconnect(); } catch { /* ignore */ }
-        youtubeConn = null;
-      }
-      try {
-        youtubeConn = await connectYoutube(clean, {
-          emit: emitLiveEvent,
-          status(st) {
-            platformsState.youtube.state = st;
-            broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
-          },
-        });
-        platformsState.youtube.channel = youtubeConn.channel;
-        console.log(`[youtube] connected to live chat: ${youtubeConn.channel}`);
-        if (saveConf) saveCurrentConf({ youtube: youtubeConn.channel });
-        return { ok: true, status: statusSnapshot() };
-      } catch (err) {
-        const msg = err && err.message ? err.message : String(err);
-        platformsState.youtube = { state: 'error', channel: clean, error: msg };
-        broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
-        return { ok: false, error: msg, status: statusSnapshot() };
-      }
-    }
-
-    // Kick
-    if (kickConn) {
-      try { kickConn.disconnect(); } catch { /* ignore */ }
-      kickConn = null;
-    }
     try {
-      kickConn = await connectKick(clean, {
-        emit: emitLiveEvent,
-        status(st) {
-          platformsState.kick.state = st;
-          broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
-        },
-      });
-      console.log(`[kick] subscribed to ${clean} (chatroom ${kickConn.chatroomId})`);
-      if (saveConf) saveCurrentConf({ kick: clean });
+      const conn = await spec.connect(clean, hooks);
+      if (platformEpochs[p] !== myEpoch) {
+        try { conn && typeof conn.disconnect === 'function' && conn.disconnect(); } catch { /* ignore */ }
+        return { ok: false, stale: true, status: statusSnapshot() };
+      }
+      platformConns[p] = conn;
+      const finalChannel = spec.channelOf(clean, conn);
+      platformsState[p].channel = finalChannel;
+      console.log(spec.label(clean, conn));
+      if (saveConf) saveCurrentConf({ [p]: finalChannel });
       return { ok: true, status: statusSnapshot() };
     } catch (err) {
+      if (platformEpochs[p] !== myEpoch) {
+        return { ok: false, stale: true, status: statusSnapshot() };
+      }
       const msg = err && err.message ? err.message : String(err);
-      platformsState.kick = { state: 'error', channel: clean, error: msg };
+      platformsState[p] = { state: 'error', channel: clean, error: msg };
       broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
       return { ok: false, error: msg, status: statusSnapshot() };
     }
@@ -580,6 +549,7 @@ async function main() {
   }
 
   async function switchSource({ mode, handle, key, mockRate, saveConf } = {}) {
+    const myEpoch = ++sourceEpoch;
     const prevMode = currentMode;
     const prevHandle = currentHandle;
     stopSource();
@@ -637,7 +607,10 @@ async function main() {
       currentMode = 'tiktok';
       log.close();
       log = makeLog(dataDir, currentHandle);
-      const emit = (event) => emitLiveEvent(event);
+      const emit = (event) => {
+        if (sourceEpoch !== myEpoch) return;
+        emitLiveEvent(event);
+      };
       console.log(`[source] connecting to @${currentHandle} (TikTok LIVE via EulerStream)...`);
       try {
         const { connect } = await import('./tiktok.js');
@@ -646,11 +619,18 @@ async function main() {
           status: (s) => emit({ type: 'system', text: s, ts: Date.now() }),
           signApiKey: currentKey || undefined,
         });
+        if (sourceEpoch !== myEpoch) {
+          try { conn && typeof conn.disconnect === 'function' && conn.disconnect(); } catch { /* ignore */ }
+          return { ok: false, stale: true, status: statusSnapshot() };
+        }
         stopActiveSource = () => conn && typeof conn.disconnect === 'function' && conn.disconnect();
         liveStartedAt = Date.now();
         announceSource('@' + currentHandle);
         console.log(`[source] connected to @${currentHandle} (room ${conn?.roomId ?? '?'})`);
       } catch (err) {
+        if (sourceEpoch !== myEpoch) {
+          return { ok: false, stale: true, status: statusSnapshot() };
+        }
         currentMode = 'idle';
         liveStartedAt = null;
         lastSourceError =
@@ -871,14 +851,12 @@ async function main() {
   }
 
   // Start Twitch / Kick / YouTube multi-platform chat listeners if configured
-  if (args.twitch) {
-    configurePlatform({ platform: 'twitch', channel: args.twitch }).catch(() => {});
-  }
-  if (args.kick) {
-    configurePlatform({ platform: 'kick', channel: args.kick }).catch(() => {});
-  }
-  if (args.youtube) {
-    configurePlatform({ platform: 'youtube', channel: args.youtube }).catch(() => {});
+  for (const platform of ['twitch', 'kick', 'youtube']) {
+    if (args[platform]) {
+      configurePlatform({ platform, channel: args[platform] }).catch((err) => {
+        console.warn(`[${platform}] startup connect failed: ${err && err.message ? err.message : err}`);
+      });
+    }
   }
 
   if (!args.noOpen && process.env.NO_BROWSER !== '1') {

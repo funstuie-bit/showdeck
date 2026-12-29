@@ -954,14 +954,14 @@ export function stopAllAudio() {
   addActionLog('PANIC MUTE — stopped all sounds & TTS');
 }
 
-export function resetCounters({ clearFeed = false } = {}) {
+export function resetCounters({ clearFeed = false, remote = true } = {}) {
   state.stats = { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0, viewers: 0, peakViewers: 0 };
   state.battle = null;
   state.latestFollower = null;
   state.topGifter = { user: null, total: 0 };
   state.giftTotals.clear();
   if (clearFeed) state.feed = [];
-  sendAction({ do: 'reset-session' });
+  if (remote) sendAction({ do: 'reset-session' });
   addActionLog(clearFeed ? 'switched stream — cleared previous stats & feed' : 'session counters reset');
   busEmit('session:updated', { kind: 'stats' });
 }
@@ -1132,23 +1132,42 @@ export async function importSettingsBackup(rawText) {
 export async function switchBridgeSource(opts) {
   const prevMode = state.meta.mode;
   const prevHandle = state.meta.handle;
-  const res = await fetch('/api/connect', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'showdeck' },
-    body: JSON.stringify(opts || {}),
-  });
+  let res;
+  try {
+    res = await fetch('/api/connect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'showdeck' },
+      body: JSON.stringify(opts || {}),
+    });
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : 'Network error' };
+  }
   const data = await res.json().catch(() => ({ ok: false, error: 'HTTP ' + res.status }));
+  if (!res.ok) data.ok = false;
   if (data.status) {
     const nextMode = data.status.mode;
     const nextHandle = data.status.handle;
     state.meta = { ...state.meta, ...data.status };
-    // Auto-clear stale Demo/Mock or previous stream stats whenever switching sources
-    // so fake demo diamonds never bleed into a real live stream!
+    // Reconcile local session from the bridge's fresh snapshot when switching
+    // sources — NEVER send a second remote reset-session that would wipe
+    // initial events (e.g. 142 mock viewers) already emitted! (live30)
     const changedSource =
       prevMode !== nextMode ||
       (nextMode === 'tiktok' && prevHandle && nextHandle && prevHandle !== nextHandle);
     if (changedSource && (prevMode === 'mock' || nextMode === 'tiktok' || nextMode === 'mock')) {
-      resetCounters({ clearFeed: true });
+      const sess = data.status.liveSession;
+      if (sess && typeof sess === 'object') {
+        state.stats = { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0, viewers: 0, peakViewers: 0, ...(sess.stats || {}) };
+        state.startedAt = 'startedAt' in sess ? sess.startedAt : null;
+        state.battle = 'battle' in sess ? sess.battle : null;
+        state.topGifter = sess.topGifter ? { ...sess.topGifter } : { user: null, total: 0 };
+        state.latestFollower = 'latestFollower' in sess ? sess.latestFollower : null;
+        state.giftTotals.clear();
+        state.feed = Array.isArray(sess.recentEvents) ? sess.recentEvents.slice().reverse().slice(0, FEED_LIMIT) : [];
+        busEmit('session:updated', { kind: 'stats' });
+      } else {
+        resetCounters({ clearFeed: true, remote: false });
+      }
     }
     busEmit('session:updated', { kind: 'meta' });
   }
@@ -1156,12 +1175,18 @@ export async function switchBridgeSource(opts) {
 }
 
 export async function connectPlatform(opts) {
-  const res = await fetch('/api/platforms', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'showdeck' },
-    body: JSON.stringify(opts || {}),
-  });
+  let res;
+  try {
+    res = await fetch('/api/platforms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'showdeck' },
+      body: JSON.stringify(opts || {}),
+    });
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : 'Network error' };
+  }
   const data = await res.json().catch(() => ({ ok: false, error: 'HTTP ' + res.status }));
+  if (!res.ok) data.ok = false;
   if (data.status) {
     state.meta = { ...state.meta, ...data.status };
     busEmit('session:updated', { kind: 'meta' });

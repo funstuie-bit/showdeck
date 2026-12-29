@@ -45,7 +45,6 @@ export function v5AuthHash(password, saltB64, challengeB64) {
 /**
  * The Identify frame (op 1) answering a Hello. When the Hello carries no
  * authentication.salt/challenge (no password set in OBS), no authentication key is sent.
- * Pure — deep-equal tested.
  * @param {object} helloD the Hello's `d`
  * @param {string} password
  * @returns {{op: number, d: object}}
