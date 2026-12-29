@@ -196,6 +196,22 @@ async function main() {
   const mediaDir = join(dataDir, 'media');
   const stateStore = makeStateStore({ filePath: join(dataDir, 'showdeck-state.json') });
   const loyaltyStore = makeLoyaltyStore({ filePath: join(dataDir, 'showdeck-loyalty.json') });
+  let demoLoyaltyStore = null;
+
+  const activeLoyalty = () => (currentMode === 'mock' && demoLoyaltyStore ? demoLoyaltyStore : loyaltyStore);
+  const loyaltyProxy = {
+    onEvent(ev, now) { return activeLoyalty().onEvent(ev, now); },
+    adjustPoints(user, delta, platform) { return activeLoyalty().adjustPoints(user, delta, platform); },
+    redeem(user, reward) { return activeLoyalty().redeem(user, reward); },
+    setConfig(patch) {
+      const cfg = loyaltyStore.setConfig(patch);
+      if (demoLoyaltyStore) demoLoyaltyStore.setConfig(patch);
+      return cfg;
+    },
+    resetViewers() { return activeLoyalty().resetViewers(); },
+    snapshot(limit) { return activeLoyalty().snapshot(limit); },
+    flush() { return loyaltyStore.flush(); },
+  };
 
   // Active source tracking (can be switched dynamically from the UI!)
   let currentMode = 'idle'; // 'idle' | 'mock' | 'tiktok'
@@ -428,9 +444,10 @@ async function main() {
     broadcastRef(ev);
     log.append(ev);
     if (ev && ev.type !== 'system') {
-      const lres = loyaltyStore.onEvent(ev);
-      if (lres.earned > 0 || lres.redemption || lres.rankUp) {
-        broadcastRef({ type: 'loyalty-updated', loyalty: loyaltyStore.snapshot(50), ts: Date.now() });
+      const store = activeLoyalty();
+      const lres = store.onEvent(ev);
+      if (lres.changed || lres.earned > 0 || lres.redemption || lres.rankUp) {
+        broadcastRef({ type: 'loyalty-updated', loyalty: store.snapshot(50), ts: Date.now() });
       }
       if (lres.redemption) {
         runRedemptionEffect(lres.redemption);
@@ -581,23 +598,30 @@ async function main() {
       currentMode = 'mock';
       sourceLabel = 'mock';
       liveStartedAt = Date.now();
+      demoLoyaltyStore = makeLoyaltyStore();
+      demoLoyaltyStore.setConfig(loyaltyStore.snapshot().config);
       log.close();
       log = makeLog(dataDir, 'mock');
       const mockSink = (ev) => {
         recordLiveEvent(ev);
         broadcastRef(ev);
-        if (ev && ev.type !== 'system') {
-          const lres = loyaltyStore.onEvent(ev);
-          if (lres.earned > 0 || lres.redemption || lres.rankUp) {
-            broadcastRef({ type: 'loyalty-updated', loyalty: loyaltyStore.snapshot(50), ts: Date.now() });
+        if (ev && ev.type !== 'system' && demoLoyaltyStore) {
+          const lres = demoLoyaltyStore.onEvent(ev);
+          if (lres.changed || lres.earned > 0 || lres.redemption || lres.rankUp) {
+            broadcastRef({ type: 'loyalty-updated', loyalty: demoLoyaltyStore.snapshot(50), ts: Date.now() });
           }
           if (lres.redemption) runRedemptionEffect(lres.redemption);
         }
       };
       stopActiveSource = startMock(mockSink, log, currentMockRate);
+      broadcastRef({ type: 'loyalty-updated', loyalty: demoLoyaltyStore.snapshot(50), ts: Date.now() });
       broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
       console.log(`[source] mock mode started (${currentMockRate} events/sec) -> ${log.file}`);
     } else if (mode === 'tiktok') {
+      if (prevMode === 'mock') {
+        demoLoyaltyStore = null;
+        broadcastRef({ type: 'loyalty-updated', loyalty: loyaltyStore.snapshot(50), ts: Date.now() });
+      }
       if (!currentHandle) {
         currentMode = 'idle';
         liveStartedAt = null;
@@ -634,6 +658,10 @@ async function main() {
     } else {
       currentMode = 'idle';
       liveStartedAt = null;
+      if (prevMode === 'mock') {
+        demoLoyaltyStore = null;
+        broadcastRef({ type: 'loyalty-updated', loyalty: loyaltyStore.snapshot(50), ts: Date.now() });
+      }
       announceSource('idle');
       console.log('[source] switched to idle');
     }
@@ -648,7 +676,7 @@ async function main() {
     port: args.port,
     host: LOOPBACK_HOST,
     stateStore,
-    loyaltyStore,
+    loyaltyStore: loyaltyProxy,
     sessionsDir,
     soundsDir,
     mediaDir,
