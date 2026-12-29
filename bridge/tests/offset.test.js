@@ -1,12 +1,3 @@
-// SHOWDECK — offset.test.js (Phase 5, task 5.3).
-//
-// Proves the alignment math that maps session-log wall-clock events onto a
-// recording's timeline, plus the auto-mark scorer that turns an aligned log
-// into ranked moments. The worked example in the clips-core.js doc comment
-// is asserted here verbatim.
-//
-// The module under test is ../../ui/js/core/clips-core.js (pure, no DOM).
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

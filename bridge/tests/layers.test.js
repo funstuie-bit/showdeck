@@ -1,4 +1,3 @@
-// Layers model tests: placeholders, z-order, defaults, hit-box math.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newLayer, resolveText, sortLayers, layerBox, LAYER_TYPES } from '../../ui/js/core/layers.js';

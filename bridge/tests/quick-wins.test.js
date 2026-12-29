@@ -1,9 +1,3 @@
-// SHOWDECK v0.10.0 Quick Wins tests:
-//   - TikTok live viewers, PK battles & coin drop normalizers
-//   - Chat auto-highlights, search filter & stream duration formatter
-//   - State store highlights persistence
-//   - 1-click Settings Backup & Restore serializer/validator
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normRoomUser, normEnvelope, normBattle } from '../src/normalize.js';
@@ -121,6 +115,9 @@ test('matchesChatSearch filters by user, message text, gift, or platform', () =>
   assert.equal(matchesChatSearch(ev, 'LIGHTING'), true);
   assert.equal(matchesChatSearch(ev, 'twitch'), true);
   assert.equal(matchesChatSearch(ev, 'kick'), false);
+  const giftEv = { type: 'gift', platform: 'tiktok', user: 'Sky', gift: 'Galaxy', diamonds: 1000 };
+  assert.equal(matchesChatSearch(giftEv, 'galaxy'), true);
+  assert.equal(matchesChatSearch(giftEv, 'rose'), false);
 });
 
 test('state store sanitizes and patches highlights config', () => {

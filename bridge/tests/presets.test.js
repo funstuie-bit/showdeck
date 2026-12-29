@@ -1,5 +1,3 @@
-// Preset library tests: schema conformance, metadata, canvas fit, brand text.
-// Pure data assertions — no DOM anywhere in presets.js, so node:test runs it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PRESETS, PRESET_META } from '../../ui/js/core/presets.js';
@@ -12,22 +10,7 @@ const BRAND = {
   handles: { kick: 'k' },
 };
 
-// The shipped library: exactly 20 presets across the five gallery groups.
-const EXPECTED_KEYS = [
-  // screens
-  'starting-soon', 'brb', 'countdown', 'stream-end',
-  // lower-thirds
-  'just-chatting', 'news-desk', 'interview-third', 'ticker-only',
-  // alerts
-  'follow-alert', 'gift-alert', 'winner-card', 'giveaway-raid',
-  // counters
-  'like-goal', 'follower-goal', 'tip-jar',
-  // frames
-  'podcast-2up', 'minimal-corner', 'vertical-hero', 'banner-top', 'chat-plate',
-];
-
-const GROUPS = ['screens', 'lower-thirds', 'alerts', 'counters', 'frames'];
-
+// The shipped library: 20 presets across the five gallery groups.
 const EXPECTED_GROUPS = {
   'starting-soon': 'screens',
   'brb': 'screens',
@@ -50,6 +33,7 @@ const EXPECTED_GROUPS = {
   'banner-top': 'frames',
   'chat-plate': 'frames',
 };
+const EXPECTED_KEYS = Object.keys(EXPECTED_GROUPS);
 
 test('PRESETS ships exactly the 20 planned preset keys', () => {
   assert.deepEqual(Object.keys(PRESETS).sort(), [...EXPECTED_KEYS].sort());
@@ -59,7 +43,7 @@ test('PRESET_META covers exactly the PRESETS keys', () => {
   assert.deepEqual(Object.keys(PRESET_META).sort(), [...EXPECTED_KEYS].sort());
 });
 
-test('every PRESET_META entry is complete and uses an allowed group', () => {
+test('every PRESET_META entry has non-empty label and blurb', () => {
   for (const key of EXPECTED_KEYS) {
     const meta = PRESET_META[key];
     assert.ok(meta, `${key}: PRESET_META entry exists`);
@@ -70,10 +54,6 @@ test('every PRESET_META entry is complete and uses an allowed group', () => {
     assert.ok(
       typeof meta.blurb === 'string' && meta.blurb.length > 0,
       `${key}: blurb is a non-empty string`,
-    );
-    assert.ok(
-      GROUPS.includes(meta.group),
-      `${key}: group "${meta.group}" is one of ${GROUPS.join(', ')}`,
     );
   }
 });
@@ -175,16 +155,10 @@ test('every preset is image-free so gallery previews render instantly', () => {
 });
 
 test('at least one preset uses accent:true on a bars/rect/text layer', () => {
-  const accentUsers = [];
-  for (const [name, layers] of Object.entries(PRESETS)) {
-    for (const l of layers) {
-      if (['bars', 'rect', 'text'].includes(l.type) && l.accent === true) {
-        accentUsers.push(`${name}/${l.id}`);
-      }
-    }
-  }
   assert.ok(
-    accentUsers.length > 0,
+    Object.values(PRESETS).some((layers) =>
+      layers.some((l) => ['bars', 'rect', 'text'].includes(l.type) && l.accent === true),
+    ),
     'no preset layer sets accent:true on a bars/rect/text layer',
   );
 });

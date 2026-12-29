@@ -1,5 +1,3 @@
-// SHOWDECK v0.5.0 — Multi-platform, engagement, media, OBS source/filter & ingest tests.
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -97,8 +95,11 @@ test('makeGiveaway: dedupes !enter, boosts gifters, picks weighted winner', () =
   gw.onEvent({ type: 'gift', platform: 'twitch', user: 'Bob', diamonds: 100 });
   gw.onEvent({ type: 'comment', platform: 'twitch', user: 'Bob', text: '!enter please' });
   assert.equal(gw.snapshot().entrantsCount, 2);
-  // Total weight = Alice(1) + Bob(3) = 4. rng=0.1 -> Alice, rng=0.5 -> Bob
+  // Total weight = Alice(1) + Bob(3) = 4.
+  // Alice spans [0, 0.25), Bob spans [0.25, 1.0).
+  // 0.375 proves Bob's pre-entry gift bonus (uniform weight 1 would pick Alice at 0.375).
   assert.equal(gw.pickWinner(() => 0.1).user, 'Alice');
+  assert.equal(gw.pickWinner(() => 0.375).user, 'Bob');
   assert.equal(gw.pickWinner(() => 0.5).user, 'Bob');
 });
 
@@ -176,12 +177,36 @@ test('server integration: /api/media upload/serve/delete, /api/ingest WS broadca
   const base = `http://127.0.0.1:${port}`;
 
   try {
-    // Open WS to observe broadcasts
+    // Open WS with bounded timeout & event-driven frame waiter
     const received = [];
+    const waiters = [];
     const ws = new WebSocket(`ws://127.0.0.1:${port}/events`);
-    await new Promise((resolve) => ws.once('open', resolve));
-    ws.on('message', (d) => received.push(JSON.parse(d.toString('utf8'))));
-    await new Promise((r) => setTimeout(r, 30));
+    ws.on('message', (d) => {
+      const parsed = JSON.parse(d.toString('utf8'));
+      received.push(parsed);
+      for (let i = waiters.length - 1; i >= 0; i--) {
+        if (waiters[i].pred(parsed)) {
+          const w = waiters.splice(i, 1)[0];
+          clearTimeout(w.timer);
+          w.resolve(parsed);
+        }
+      }
+    });
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('timed out waiting for WS open')), 2000);
+      ws.once('open', () => { clearTimeout(timer); resolve(); });
+      ws.once('error', (err) => { clearTimeout(timer); reject(err); });
+    });
+    const waitForFrame = (pred, label, timeoutMs = 2000) => {
+      const existing = received.find(pred);
+      if (existing) return Promise.resolve(existing);
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`timed out waiting for WS frame: ${label}`)), timeoutMs);
+        const onErr = (err) => { clearTimeout(timer); reject(err); };
+        ws.once('error', onErr);
+        waiters.push({ pred, timer, resolve: (m) => { ws.off('error', onErr); resolve(m); } });
+      });
+    };
 
     // CSRF gate on /api/media POST
     const blocked = await fetch(`${base}/api/media`, {
@@ -217,14 +242,14 @@ test('server integration: /api/media upload/serve/delete, /api/ingest WS broadca
     assert.equal((await del.json()).media.length, 0);
 
     // /api/ingest broadcasts normalized external event
+    const waitIngestFrame = waitForFrame((m) => m.platform === 'youtube' && m.user === 'YTViewer', 'youtube ingest');
     const ing = await fetch(`${base}/api/ingest`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ platform: 'youtube', type: 'comment', user: 'YTViewer', text: 'hi from youtube!' }),
     });
     assert.equal(ing.status, 200);
-    await new Promise((r) => setTimeout(r, 40));
-    assert.ok(received.some((m) => m.platform === 'youtube' && m.user === 'YTViewer'));
+    await waitIngestFrame;
 
     // Extended /state sync (goals + poll + timer)
     const stRes = await fetch(`${base}/state`, {

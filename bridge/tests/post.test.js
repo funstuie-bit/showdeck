@@ -1,5 +1,3 @@
-// Post core tests: limit-table shape, count boundaries, whole-word flag
-// matching, handles line, hashtag dedupe.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

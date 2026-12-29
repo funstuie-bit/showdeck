@@ -42,9 +42,11 @@ test('theme: only light is accepted, anything else stays dark', () => {
   assert.equal(parseWidgetUrl('?theme=').theme, 'dark');
 });
 
-test('game: only likerace or giftdrop, else null', () => {
+test('game: accepts likerace, giftdrop, wheel, or timer, else null', () => {
   assert.equal(parseWidgetUrl('?game=likerace').game, 'likerace');
   assert.equal(parseWidgetUrl('?game=giftdrop').game, 'giftdrop');
+  assert.equal(parseWidgetUrl('?game=wheel').game, 'wheel');
+  assert.equal(parseWidgetUrl('?game=timer').game, 'timer');
   assert.equal(parseWidgetUrl('?game=chess').game, null);
 });
 
@@ -63,9 +65,7 @@ test('widget names are trimmed around commas', () => {
 });
 
 test('parse is total: junk input never throws', () => {
-  assert.doesNotThrow(() => parseWidgetUrl(null));
   assert.doesNotThrow(() => parseWidgetUrl(undefined));
-  assert.doesNotThrow(() => parseWidgetUrl(42));
   assert.doesNotThrow(() => parseWidgetUrl('?widgets=%zz&max=!!&theme='));
   // non-string / garbage input just means "no params"
   assert.deepEqual(parseWidgetUrl(null), DEFAULTS);
