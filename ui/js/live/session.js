@@ -948,9 +948,6 @@ export function openCreatorMonitor() {
 export function stopAllAudio() {
   if (sounds) sounds.stop();
   if (tts) tts.clear();
-  try {
-    if (window.speechSynthesis) window.speechSynthesis.cancel();
-  } catch { /* ignore */ }
   addActionLog('PANIC MUTE — stopped all sounds & TTS');
 }
 
