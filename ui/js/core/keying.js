@@ -43,7 +43,7 @@ export function ycc(px) {
  * Chroma distance between a pixel and a key color ([r, g, b]).
  * @param {number[]|{r:number,g:number,b:number}} px
  * @param {number[]|{r:number,g:number,b:number}} key
- * @returns {number} hypot of the Cb and Cb deltas
+ * @returns {number} hypot of the Cb and Cr deltas
  */
 export function chromaDist(px, key) {
   const p = ycc(px);
