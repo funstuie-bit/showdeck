@@ -13,7 +13,6 @@ import { on as busOn } from '../core/bus.js';
 import { buildWidgetUrl } from '../core/widget-url.js';
 import { formatClock, WHEEL_MAX_SLICES, WHEEL_LABEL_MAX } from '../core/state-defaults.js';
 import {
-  initSession,
   getState,
   setGamesConfig,
   setWheelSlices,
@@ -106,7 +105,6 @@ registerTool('games', {
   group: 'LIVE',
   mount(el) {
     ensureStyles();
-    initSession();
 
     const s = getState();
     let previewGame = s.games.game && s.games.game !== 'none' ? s.games.game : 'wheel';
