@@ -16,16 +16,15 @@ import { registerTool } from '../main.js';
 import { get as getBrand, applyRemote as applyRemoteBrand } from '../store/brand.js';
 import { on as busOn } from '../core/bus.js';
 import { startBridge, onEvent } from '../live/ws.js';
+import { readGamesLocal } from '../live/session.js';
 import { makeSounds } from '../live/sounds.js';
 import { parseOverlayOptions } from '../core/widget-url.js';
 import { makeLikeRace, makeGiftDrop } from '../core/games-core.js';
 import { checkModeration } from '../core/engage-core.js';
+import { DEFAULT_WHEEL_SLICES, formatClock } from '../core/state-defaults.js';
 
 const GOAL_KEY = 'showdeck.goal';
 const GOAL_DEFAULT = 5000;
-const GAMES_KEY = 'showdeck.games';
-const GAME_GOAL_DEFAULT = 1000;
-const GAME_BOARD_DEFAULT = 10;
 const GAME_BOARD_MAX = 60;
 
 const PLATFORM_META = {
@@ -39,16 +38,6 @@ const PLATFORM_META = {
   custom:    { tag: 'EX', bg: '#38bdf8', fg: '#091118' },
 };
 
-const DEFAULT_WHEEL_SLICES = [
-  { label: 'Hydrate', weight: 2, color: '#38bdf8' },
-  { label: '10 Pushups', weight: 1, color: '#e63946' },
-  { label: 'Song Pick', weight: 2, color: '#3dd68c' },
-  { label: 'Shoutout', weight: 3, color: '#f5b942' },
-  { label: 'Voice FX 2m', weight: 1, color: '#a855f7' },
-  { label: 'Bonus Spin!', weight: 1, color: '#ec4899' },
-];
-
-let chromeCleanupWired = false;
 let gameSounds = null;
 
 function makePlatformBadge(platform) {
@@ -61,15 +50,6 @@ function makePlatformBadge(platform) {
   el.style.background = meta.bg;
   el.style.color = meta.fg;
   return el;
-}
-
-function formatClock(sec) {
-  const s = Math.max(0, Math.floor(sec));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const r = s % 60;
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(h)}:${pad(m)}:${pad(r)}`;
 }
 
 function ensureStyles() {
@@ -407,37 +387,10 @@ function readGoalFallback() {
   } catch { return GOAL_DEFAULT; }
 }
 
-function readGamesFallback() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(GAMES_KEY) || 'null');
-    if (raw && typeof raw === 'object') {
-      const g = Number(raw.likeGoal);
-      const b = Number(raw.board);
-      return {
-        likeGoal: Number.isFinite(g) && g > 0 ? Math.floor(g) : GAME_GOAL_DEFAULT,
-        board: Number.isFinite(b) && b > 0 ? Math.min(GAME_BOARD_MAX, Math.floor(b)) : GAME_BOARD_DEFAULT,
-      };
-    }
-  } catch { /* ignore */ }
-  return { likeGoal: GAME_GOAL_DEFAULT, board: GAME_BOARD_DEFAULT };
-}
-
-function currentRoute() {
-  return location.hash.replace(/^#\/?/, '').split('?')[0].trim() || 'home';
-}
-
 function hashQuery() {
   const h = location.hash;
   const qi = h.indexOf('?');
   return qi >= 0 ? h.slice(qi) : '';
-}
-
-function wireChromeCleanup() {
-  if (chromeCleanupWired) return;
-  chromeCleanupWired = true;
-  window.addEventListener('hashchange', () => {
-    if (currentRoute() !== 'overlay-live') document.body.classList.remove('obs-mode');
-  });
 }
 
 // -- Confetti particle burst (zero deps, 60fps, self-stopping when idle) ---
@@ -449,7 +402,10 @@ function makeConfetti(canvas, w, h) {
   const particles = [];
   let rafId = null;
 
+  let stopped = false;
+
   function burst(accent) {
+    if (stopped) return;
     const colors = [accent || '#e63946', '#ffd166', '#58c26a', '#38bdf8', '#ffffff', '#f472b6'];
     const cx = w * 0.5;
     const cy = h * 0.34;
@@ -493,15 +449,21 @@ function makeConfetti(canvas, w, h) {
       ctx.fillRect(-p.size / 2, -p.size * 0.32, p.size, p.size * 0.64);
       ctx.restore();
     }
-    if (particles.length > 0 && canvas.isConnected) {
+    if (particles.length > 0 && canvas.isConnected && !stopped) {
       rafId = requestAnimationFrame(tick);
     } else {
       rafId = null;
-      ctx.clearRect(0, 0, w, h);
     }
   }
 
-  return { burst };
+  function stop() {
+    stopped = true;
+    cancelAnimationFrame(rafId);
+    rafId = null;
+    particles.length = 0;
+  }
+
+  return { burst, stop };
 }
 
 // -- 2D Physics Gift Drop Canvas Engine -----------------------------------
@@ -516,13 +478,20 @@ function makeGiftDropPhysics(canvas, w, h, { isLight, getAccent }) {
   const BOUNCE = 0.42;
   const FRICTION = 0.985;
   const FLOOR_Y = h - 32;
+  const SETTLE_FRAMES = 18;
   let rafId = null;
+  let stopped = false;
 
   function spawn(drop) {
+    if (stopped) return;
     const big = (Number(drop.coins) || 0) >= 100;
     const r = big ? 64 : 44 + Math.min(16, Math.floor(Math.log10(Math.max(1, drop.coins)) * 8));
     const margin = r + 30;
     const x = margin + Math.random() * Math.max(40, w - margin * 2);
+    for (const b of bodies) {
+      b.sleeping = false;
+      b.settleFrames = 0;
+    }
     bodies.push({
       x,
       y: -r - Math.random() * 60,
@@ -535,6 +504,8 @@ function makeGiftDropPhysics(canvas, w, h, { isLight, getAccent }) {
       user: String(drop.user || '').slice(0, 12),
       coins: Number(drop.coins) || 1,
       big,
+      sleeping: false,
+      settleFrames: 0,
     });
     while (bodies.length > MAX_BODIES) bodies.shift();
     if (!rafId) step();
@@ -545,6 +516,10 @@ function makeGiftDropPhysics(canvas, w, h, { isLight, getAccent }) {
     const accent = getAccent() || '#e63946';
 
     for (const b of bodies) {
+      b.px = b.x;
+      b.py = b.y;
+      b.prot = b.rot;
+      if (b.sleeping) continue;
       b.vy += GRAVITY;
       b.vx *= FRICTION;
       b.x += b.vx;
@@ -572,6 +547,7 @@ function makeGiftDropPhysics(canvas, w, h, { isLight, getAccent }) {
         for (let j = i + 1; j < bodies.length; j++) {
           const a = bodies[i];
           const b = bodies[j];
+          if (a.sleeping && b.sleeping) continue;
           const dx = b.x - a.x;
           const dy = b.y - a.y;
           const minDist = a.r + b.r;
@@ -585,6 +561,8 @@ function makeGiftDropPhysics(canvas, w, h, { isLight, getAccent }) {
             a.y -= ny * overlap;
             b.x += nx * overlap;
             b.y += ny * overlap;
+            if (a.y + a.r > FLOOR_Y) a.y = FLOOR_Y - a.r;
+            if (b.y + b.r > FLOOR_Y) b.y = FLOOR_Y - b.r;
 
             const rvx = b.vx - a.vx;
             const rvy = b.vy - a.vy;
@@ -595,13 +573,35 @@ function makeGiftDropPhysics(canvas, w, h, { isLight, getAccent }) {
               a.vy -= imp * ny;
               b.vx += imp * nx;
               b.vy += imp * ny;
+              if (Math.abs(imp) > 0.35) {
+                a.sleeping = false; a.settleFrames = 0;
+                b.sleeping = false; b.settleFrames = 0;
+              }
             }
           }
         }
       }
     }
 
+    let anyAwake = false;
     for (const b of bodies) {
+      if (!b.sleeping) {
+        const moved = Math.abs(b.x - b.px) + Math.abs(b.y - b.py);
+        const spun = Math.abs(b.rot - b.prot);
+        if (moved < 0.35 && spun < 0.005 && Math.abs(b.vx) < 0.5 && Math.abs(b.vy) < 1.2) {
+          b.settleFrames += 1;
+          if (b.settleFrames >= SETTLE_FRAMES) {
+            b.sleeping = true;
+            b.vx = 0;
+            b.vy = 0;
+            b.vrot = 0;
+          }
+        } else {
+          b.settleFrames = 0;
+        }
+        if (!b.sleeping) anyAwake = true;
+      }
+
       ctx.save();
       ctx.translate(b.x, b.y);
       ctx.rotate(b.rot);
@@ -633,14 +633,21 @@ function makeGiftDropPhysics(canvas, w, h, { isLight, getAccent }) {
       ctx.restore();
     }
 
-    if (bodies.length > 0 && canvas.isConnected) {
+    if (anyAwake && canvas.isConnected && !stopped) {
       rafId = requestAnimationFrame(step);
     } else {
       rafId = null;
     }
   }
 
-  return { spawn };
+  function stop() {
+    stopped = true;
+    cancelAnimationFrame(rafId);
+    rafId = null;
+    bodies.length = 0;
+  }
+
+  return { spawn, stop };
 }
 
 // -- 60fps Canvas Spin Wheel Engine ---------------------------------------
@@ -748,8 +755,10 @@ function makeSpinWheelRenderer(canvas, size, { onDone }) {
     }
   }
 
+  let stopped = false;
+
   function spinTo(spin) {
-    if (!spin) return;
+    if (stopped) return;
     const spans = sliceSpans();
     const targetIdx = Math.max(0, Math.min(spans.length - 1, Number(spin.index) || 0));
     const sl = spans[targetIdx];
@@ -767,15 +776,21 @@ function makeSpinWheelRenderer(canvas, size, { onDone }) {
     cancelAnimationFrame(rafId);
 
     function frame(now) {
+      if (stopped || !canvas.isConnected) {
+        spinning = false;
+        rafId = null;
+        return;
+      }
       const p = Math.min(1, (now - t0) / duration);
       // Cubic ease-out
       const ease = 1 - Math.pow(1 - p, 3);
       angle = startAngle + (endAngle - startAngle) * ease;
       draw();
-      if (p < 1 && canvas.isConnected) {
+      if (p < 1) {
         rafId = requestAnimationFrame(frame);
       } else {
         spinning = false;
+        rafId = null;
         angle = endAngle;
         draw();
         onDone?.(spin, sl);
@@ -784,8 +799,15 @@ function makeSpinWheelRenderer(canvas, size, { onDone }) {
     rafId = requestAnimationFrame(frame);
   }
 
+  function stop() {
+    stopped = true;
+    spinning = false;
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+
   draw();
-  return { setSlices, spinTo, draw };
+  return { setSlices, spinTo, draw, stop };
 }
 
 registerTool('overlay-live', {
@@ -794,8 +816,10 @@ registerTool('overlay-live', {
   mount(el) {
     ensureStyles();
     document.body.classList.add('obs-mode');
-    wireChromeCleanup();
     startBridge({ loyalty: false });
+
+    const disposers = [() => document.body.classList.remove('obs-mode')];
+    let disposed = false;
 
     const params = parseOverlayOptions(hashQuery());
     const isVertical = params.layout === 'vertical';
@@ -806,7 +830,7 @@ registerTool('overlay-live', {
 
     let brand = getBrand();
     let goals = { diamonds: readGoalFallback(), followers: 50, likes: 10000 };
-    let gamesCfg = readGamesFallback();
+    let gamesCfg = readGamesLocal();
     let moderation = { blockedUsers: [], blockedWords: [], blockLinks: false, featuredAutoHideSec: 12 };
     let lastGiveawayWinnerTs = 0;
 
@@ -824,15 +848,17 @@ registerTool('overlay-live', {
     };
     fit();
     const onResize = () => {
-      if (!stage.isConnected) { window.removeEventListener('resize', onResize); return; }
+      if (disposed || !stage.isConnected) return;
       fit();
     };
     window.addEventListener('resize', onResize);
+    disposers.push(() => window.removeEventListener('resize', onResize));
 
     // FX canvas for confetti bursts
     const fxCanvas = document.createElement('canvas');
     fxCanvas.className = 'obs-fx-canvas';
     const confetti = makeConfetti(fxCanvas, DESIGN_W, DESIGN_H);
+    disposers.push(() => confetti.stop());
     stage.appendChild(fxCanvas);
 
     // On-stream Rule Alert Card (with rich media GIF/video support)
@@ -848,6 +874,11 @@ registerTool('overlay-live', {
     stage.appendChild(alertCard);
 
     let alertHideTimer = null;
+    let alertMediaTimer = null;
+    disposers.push(() => {
+      clearTimeout(alertHideTimer);
+      clearTimeout(alertMediaTimer);
+    });
     function showStreamAlert(a) {
       if (!a || (!a.text && !a.mediaUrl)) return;
       const accent = brand.accent || '#e63946';
@@ -880,9 +911,10 @@ registerTool('overlay-live', {
       alertCard.classList.add('show');
       if (a.confetti) confetti.burst(accent);
       clearTimeout(alertHideTimer);
+      clearTimeout(alertMediaTimer);
       alertHideTimer = setTimeout(() => {
         alertCard.classList.remove('show');
-        setTimeout(() => { alertMedia.replaceChildren(); alertMedia.style.display = 'none'; }, 300);
+        alertMediaTimer = setTimeout(() => { alertMedia.replaceChildren(); alertMedia.style.display = 'none'; }, 300);
       }, Math.max(1, Number(a.seconds) || 4) * 1000);
     }
 
@@ -1107,8 +1139,7 @@ registerTool('overlay-live', {
     renderGoal();
 
     // -- Game or Widget wiring ---------------------------------------------
-    let onStateUpdate = () => {};
-    let latestState = null;
+    let onStateUpdate;
 
     if (game === 'likerace') {
       let currentGoal = gamesCfg.likeGoal;
@@ -1162,8 +1193,8 @@ registerTool('overlay-live', {
         }
       };
 
-      const offRaceEvents = onEvent((ev) => {
-        if (!stage.isConnected) { offRaceEvents(); return; }
+      disposers.push(onEvent((ev) => {
+        if (disposed || !stage.isConnected) return;
         if (ev.type !== 'like') return;
         const m = race.onLike(Number(ev.count) || 0);
         renderRace();
@@ -1176,7 +1207,7 @@ registerTool('overlay-live', {
           flashMilestone(Math.round(m * 100) + '% THERE!');
           gameSounds.play('chime', 1, { mode: 'queue' });
         }
-      });
+      }));
     } else if (game === 'giftdrop') {
       let boardN = gamesCfg.board;
       const drop = makeGiftDrop({ board: boardN });
@@ -1187,6 +1218,7 @@ registerTool('overlay-live', {
         isLight: params.theme === 'light',
         getAccent: () => brand.accent || '#e63946',
       });
+      disposers.push(() => physics.stop());
       stage.appendChild(physCanvas);
 
       const boardBox = document.createElement('div');
@@ -1236,12 +1268,14 @@ registerTool('overlay-live', {
 
       onStateUpdate = () => {
         paintDropTheme();
-        boardN = gamesCfg.board;
-        renderBoard();
+        if (gamesCfg.board !== boardN) {
+          boardN = gamesCfg.board;
+          renderBoard();
+        }
       };
 
-      const offDropEvents = onEvent((ev) => {
-        if (!stage.isConnected) { offDropEvents(); return; }
+      disposers.push(onEvent((ev) => {
+        if (disposed || !stage.isConnected) return;
         if (ev.type !== 'gift') return;
         drop.onGift({ user: ev.user, gift: ev.gift, diamonds: ev.diamonds, count: ev.count });
         for (const d of drop.drops()) {
@@ -1254,7 +1288,7 @@ registerTool('overlay-live', {
           }
         }
         renderBoard();
-      });
+      }));
     } else if (game === 'wheel') {
       const wrap = document.createElement('div');
       wrap.className = 'obs-wheel-wrap';
@@ -1273,21 +1307,22 @@ registerTool('overlay-live', {
           confetti.burst((sl && sl.color) || brand.accent);
         },
       });
+      disposers.push(() => wheel.stop());
 
-      onStateUpdate = () => {
+      onStateUpdate = (st) => {
         resultBanner.style.borderColor = brand.accent || '#e63946';
-        if (latestState && latestState.wheel && Array.isArray(latestState.wheel.slices)) {
-          wheel.setSlices(latestState.wheel.slices);
+        if (st.wheel && Array.isArray(st.wheel.slices)) {
+          wheel.setSlices(st.wheel.slices);
         }
       };
 
-      const offSpin = busOn('bridge-wheel-spin', (spin) => {
-        if (!stage.isConnected) { offSpin(); return; }
+      disposers.push(busOn('bridge-wheel-spin', (spin) => {
+        if (disposed || !stage.isConnected) return;
         if (!spin || spin.id === lastSpinId) return;
         lastSpinId = spin.id;
         resultBanner.textContent = `Spinning for ${spin.by || 'Host'}...`;
         wheel.spinTo(spin);
-      });
+      }));
     } else if (game === 'timer') {
       let timerState = { running: false, remainingSec: 1800, endsAt: null, label: 'SUBATHON TIMER', secPerFollow: 30, secPerSub: 300, secPerDiamond: 1, lastBump: null };
       let lastBumpId = null;
@@ -1316,13 +1351,14 @@ registerTool('overlay-live', {
       }
 
       const tickId = setInterval(() => {
-        if (!stage.isConnected) { clearInterval(tickId); return; }
+        if (disposed || !stage.isConnected) { clearInterval(tickId); return; }
         renderClock();
       }, 250);
+      disposers.push(() => clearInterval(tickId));
 
-      onStateUpdate = () => {
-        if (latestState && latestState.timer) {
-          timerState = { ...timerState, ...latestState.timer };
+      onStateUpdate = (st) => {
+        if (st.timer) {
+          timerState = { ...timerState, ...st.timer };
           if (timerState.lastBump && timerState.lastBump.id && timerState.lastBump.id !== lastBumpId) {
             lastBumpId = timerState.lastBump.id;
             const sec = Number(timerState.lastBump.sec) || 0;
@@ -1336,17 +1372,38 @@ registerTool('overlay-live', {
       };
       renderClock();
     } else {
-      onStateUpdate = () => {
+      onStateUpdate = (st) => {
         applyBrandColors();
         renderGoal();
-        if (latestState) {
-          renderPollOverlay(latestState.poll);
-          renderGiveawayOverlay(latestState.giveaway);
-        }
+        renderPollOverlay(st.poll);
+        renderGiveawayOverlay(st.giveaway);
       };
 
-      const offEvents = onEvent((ev) => {
-        if (!stage.isConnected) { offEvents(); return; }
+      disposers.push(busOn('session-hydrate', (sess) => {
+        if (disposed || !stage.isConnected || !sess || typeof sess !== 'object') return;
+        if (sess.stats && typeof sess.stats === 'object') {
+          diamonds = Math.max(0, Number(sess.stats.diamonds) || 0);
+          followersCount = Math.max(0, Number(sess.stats.follows) || 0);
+          likesSum = Math.max(0, Number(sess.stats.likes) || 0);
+          likesText.textContent = 'LIKES ' + likesSum.toLocaleString();
+          renderGoal();
+        }
+        followName.textContent = sess.latestFollower ? String(sess.latestFollower) : 'waiting...';
+        const recent = Array.isArray(sess.recentEvents) ? sess.recentEvents : [];
+        if (show('chat')) {
+          chatBox.replaceChildren();
+          for (const ev of recent) {
+            if (ev && ev.type === 'comment') pushChatMessage(ev);
+          }
+        }
+        if (diamonds === 0 && !recent.some((e) => e && e.type === 'gift')) {
+          giftText.textContent = '';
+          giftText.style.opacity = '0';
+        }
+      }));
+
+      disposers.push(onEvent((ev) => {
+        if (disposed || !stage.isConnected) return;
         if (ev.type === 'gift') {
           const d = Number(ev.diamonds) || 0;
           diamonds += d;
@@ -1365,13 +1422,12 @@ registerTool('overlay-live', {
         } else if (ev.type === 'comment') {
           if (show('chat')) pushChatMessage(ev);
         }
-      });
+      }));
     }
 
     // -- Live bridge sync subscriptions ------------------------------------
     function ingestState(st) {
       if (!st || typeof st !== 'object') return;
-      latestState = st;
       if (st.brand) brand = applyRemoteBrand(st.brand);
       if (st.goals && typeof st.goals === 'object') {
         goals = { ...goals, ...st.goals };
@@ -1390,27 +1446,33 @@ registerTool('overlay-live', {
         };
       }
       if ('featured' in st) renderFeatured(st.featured);
-      onStateUpdate();
+      onStateUpdate(st);
     }
 
-    const offState = busOn('bridge-state', (st) => {
-      if (!stage.isConnected) { offState(); return; }
+    disposers.push(busOn('bridge-state', (st) => {
+      if (disposed || !stage.isConnected) return;
       ingestState(st);
-    });
-    const offFeatured = busOn('bridge-featured', (item) => {
-      if (!stage.isConnected) { offFeatured(); return; }
+    }));
+    disposers.push(busOn('bridge-featured', (item) => {
+      if (disposed || !stage.isConnected) return;
       renderFeatured(item);
-    });
-    const offAlert = busOn('bridge-alert', (a) => {
-      if (!stage.isConnected) { offAlert(); return; }
+    }));
+    disposers.push(busOn('bridge-alert', (a) => {
+      if (disposed || !stage.isConnected) return;
       showStreamAlert(a);
-    });
+    }));
 
     if (location.protocol === 'http:' || location.protocol === 'https:') {
       fetch('/state')
         .then((r) => (r.ok ? r.json() : null))
-        .then((st) => { if (st && stage.isConnected) ingestState(st); })
+        .then((st) => { if (st && !disposed && stage.isConnected) ingestState(st); })
         .catch(() => {});
     }
+
+    return () => {
+      if (disposed) return;
+      disposed = true;
+      for (const fn of disposers.splice(0)) fn();
+    };
   },
 });

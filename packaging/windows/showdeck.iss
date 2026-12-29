@@ -1,15 +1,20 @@
 ; Inno Setup script for SHOWDECK Windows Installer (SHOWDECK-Setup.exe).
 ; Run after `bun build --compile bridge/src/index.js --target=bun-windows-x64 --outfile dist/win/showdeck.exe`
+; Override version at compile time with: iscc /DMyAppVersion=X.Y.Z packaging\windows\showdeck.iss
+
+#ifndef MyAppVersion
+  #define MyAppVersion "0.11.0"
+#endif
 
 [Setup]
 AppName=SHOWDECK
-AppVersion=0.9.0
+AppVersion={#MyAppVersion}
 AppPublisher=SHOWDECK
 AppPublisherURL=https://github.com/funstuie-bit/showdeck
 DefaultDirName={autopf}\SHOWDECK
 DefaultGroupName=SHOWDECK
 OutputDir=..\..\dist
-OutputBaseFilename=SHOWDECK-0.9.0-windows-x64-Setup
+OutputBaseFilename=SHOWDECK-{#MyAppVersion}-windows-x64-Setup
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible

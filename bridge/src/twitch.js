@@ -9,7 +9,6 @@ import WebSocket from 'ws';
 
 /**
  * Parse a single raw Twitch IRCv3 line into zero or more normalized events.
- * Pure — unit tested directly in bridge/tests/.
  * @param {string} rawLine
  * @param {number} [ts]
  * @returns {object[]}
