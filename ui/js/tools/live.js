@@ -703,48 +703,39 @@ registerTool('live', {
     ytBadge.className = 'live-badge';
     ytBadge.textContent = 'YT: off';
 
-    twBtn.addEventListener('click', async () => {
-      const st = s.meta.platforms && s.meta.platforms.twitch;
-      const disconnect = st && st.state !== 'disconnected' && (!twIn.value.trim() || twIn.value.trim().toLowerCase() === st.channel);
-      const res = await connectPlatform({
-        platform: 'twitch',
-        channel: twIn.value,
-        action: disconnect ? 'disconnect' : 'connect',
-        saveConf: saveConfCb.checked,
-      });
-      if (!res.ok && res.error) { connErr.textContent = res.error; connErr.style.display = ''; }
-      else connErr.style.display = 'none';
-    });
+    const platformErr = document.createElement('div');
+    platformErr.className = 'live-err';
+    platformErr.style.display = 'none';
 
-    kkBtn.addEventListener('click', async () => {
-      const st = s.meta.platforms && s.meta.platforms.kick;
-      const disconnect = st && st.state !== 'disconnected' && (!kkIn.value.trim() || kkIn.value.trim().toLowerCase() === st.channel);
-      kkBtn.disabled = true;
-      const res = await connectPlatform({
-        platform: 'kick',
-        channel: kkIn.value,
-        action: disconnect ? 'disconnect' : 'connect',
-        saveConf: saveConfCb.checked,
+    function bindPlatformBtn(platform, inputEl, btnEl, { disable = false, caseSensitive = false } = {}) {
+      btnEl.addEventListener('click', async () => {
+        const st = s.meta.platforms && s.meta.platforms[platform];
+        const raw = inputEl.value.trim();
+        const same = caseSensitive ? raw === st?.channel : raw.toLowerCase() === (st?.channel || '').toLowerCase();
+        const disconnect = Boolean(st && st.state !== 'disconnected' && (!raw || same));
+        if (disable) btnEl.disabled = true;
+        try {
+          const res = await connectPlatform({
+            platform,
+            channel: inputEl.value,
+            action: disconnect ? 'disconnect' : 'connect',
+            saveConf: saveConfCb.checked,
+          });
+          if (!res || !res.ok) {
+            platformErr.textContent = (res && res.error) || `Could not connect ${platform}`;
+            platformErr.style.display = '';
+          } else {
+            platformErr.style.display = 'none';
+          }
+        } finally {
+          if (disable) btnEl.disabled = false;
+        }
       });
-      kkBtn.disabled = false;
-      if (!res.ok && res.error) { connErr.textContent = res.error; connErr.style.display = ''; }
-      else connErr.style.display = 'none';
-    });
+    }
 
-    ytBtn.addEventListener('click', async () => {
-      const st = s.meta.platforms && s.meta.platforms.youtube;
-      const disconnect = st && st.state !== 'disconnected' && (!ytIn.value.trim() || ytIn.value.trim() === st.channel);
-      ytBtn.disabled = true;
-      const res = await connectPlatform({
-        platform: 'youtube',
-        channel: ytIn.value,
-        action: disconnect ? 'disconnect' : 'connect',
-        saveConf: saveConfCb.checked,
-      });
-      ytBtn.disabled = false;
-      if (!res.ok && res.error) { connErr.textContent = res.error; connErr.style.display = ''; }
-      else connErr.style.display = 'none';
-    });
+    bindPlatformBtn('twitch', twIn, twBtn, { disable: false, caseSensitive: false });
+    bindPlatformBtn('kick', kkIn, kkBtn, { disable: true, caseSensitive: false });
+    bindPlatformBtn('youtube', ytIn, ytBtn, { disable: true, caseSensitive: true });
 
     multiRow.append(twIn, twBtn, twBadge, kkIn, kkBtn, kkBadge);
     extraConnCard.appendChild(multiRow);
@@ -756,7 +747,7 @@ registerTool('live', {
     extNote.className = 'live-muted';
     extNote.textContent = 'Instagram / Facebook / Rumble: load extension/ in Chrome or Brave.';
     ytRow.append(ytIn, ytBtn, ytBadge, extNote);
-    extraConnCard.appendChild(ytRow);
+    extraConnCard.append(ytRow, platformErr);
 
     // OBS row
     const obsRow = document.createElement('div');
