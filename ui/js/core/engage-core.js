@@ -1,11 +1,4 @@
 // SHOWDECK — Pure engagement & moderation core (node-testable, zero DOM).
-//
-// Covers:
-//   - Moderation filter (blocked users, blocked words, link blocker)
-//   - Live Chat Polls (!vote 1..N or option label, deduped per user)
-//   - Giveaway / Raffle Picker (!enter, gifter bonus weight, winner selection)
-//   - Spin Wheel weighted slice selection
-//   - Subathon / Countdown timer math (follow/sub/diamond time bumps)
 
 const URL_RE = /(?:https?:\/\/|www\.|[a-z0-9-]+\.(?:com|net|org|gg|tv|io|xyz|co|me|ly|ru|cn)\b)/i;
 

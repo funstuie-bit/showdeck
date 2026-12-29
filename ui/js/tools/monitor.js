@@ -590,10 +590,17 @@ registerTool('monitor', {
     pinnedDismiss.type = 'button';
     pinnedDismiss.className = 'cm-ctrl-btn';
     pinnedDismiss.textContent = 'Dismiss (Esc)';
-    pinnedDismiss.addEventListener('click', () => {
-      fetch('/featured', { method: 'DELETE' }).catch(() => {});
-      renderPinned(null);
-    });
+    async function dismissPinned() {
+      try {
+        const res = await fetch('/featured', { method: 'DELETE' });
+        if (res.status !== 204 && !res.ok) throw new Error('HTTP ' + res.status);
+        renderPinned(null);
+      } catch {
+        pinnedDismiss.textContent = 'Dismiss failed';
+        setTimeout(() => { pinnedDismiss.textContent = 'Dismiss (Esc)'; }, 1800);
+      }
+    }
+    pinnedDismiss.addEventListener('click', dismissPinned);
     pinnedKicker.append(pinnedKickerTxt, pinnedDismiss);
     const pinnedUser = document.createElement('div');
     pinnedUser.className = 'cm-pinned-user';
@@ -1056,8 +1063,7 @@ registerTool('monitor', {
           searchIn.blur();
           rebuildChatFeed();
         } else if (pinnedCard.style.display !== 'none') {
-          fetch('/featured', { method: 'DELETE' }).catch(() => {});
-          renderPinned(null);
+          dismissPinned();
         }
         return;
       }

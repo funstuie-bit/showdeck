@@ -1,5 +1,4 @@
 // SHOWDECK — Pure chat auto-highlights, search & stream clock helpers.
-// Zero DOM dependencies so node tests exercise every path directly.
 
 /**
  * Format elapsed stream time (e.g. "00:14:32" or "1:05:19").
@@ -25,10 +24,7 @@ export function formatStreamDuration(startedAt, nowMs = Date.now()) {
  * @returns {{ highlighted: boolean, reasons: string[], matchedKeyword: string | null }}
  */
 export function classifyHighlight(ev, cfg = {}, brandName = '') {
-  if (!ev || typeof ev !== 'object') {
-    return { highlighted: false, reasons: [], matchedKeyword: null };
-  }
-  if (cfg && cfg.enabled === false) {
+  if (!ev || typeof ev !== 'object' || (cfg && cfg.enabled === false)) {
     return { highlighted: false, reasons: [], matchedKeyword: null };
   }
 
