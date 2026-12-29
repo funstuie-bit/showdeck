@@ -33,7 +33,6 @@ function p(parent, html) {
   const e = document.createElement('p');
   e.innerHTML = html;
   parent.appendChild(e);
-  return e;
 }
 
 // Fetch a file the bridge serves and trigger a save dialog with its name.
@@ -61,8 +60,6 @@ function downloadBtn(label, url, name) {
 }
 
 registerTool('safety', {
-  title: 'Safety',
-  group: 'PROTECT',
   mount(el) {
     if (!document.getElementById('safety-styles')) document.head.appendChild(style);
 
@@ -101,9 +98,9 @@ registerTool('safety', {
     const c5 = card('What the bridge checks at every start');
     const ul2 = document.createElement('ul');
     ul2.innerHTML = `
-      <li>Hard loopback gate: the listener binds <code>127.0.0.1</code> only. Any attempt to widen that aborts the process before it listens.</li>
-      <li>Bind tripwire: after listening starts, the bridge re-reads its own socket and aborts if the bind is not exactly loopback.</li>
-      <li>Every connection is expected to come from your own machine; the log records the source of anything that connects.</li>`;
+      <li>Hard loopback gate: before listening, the bridge validates that its bind host is strictly <code>127.0.0.1</code> and refuses to start if widened.</li>
+      <li>Origin &amp; header guard: state-changing HTTP endpoints check loopback origins and require the local app header so random websites cannot talk to your bridge.</li>
+      <li>Local-only runtime: WebSocket client counts and stream logs stay on your machine; nothing is uploaded or phoned home.</li>`;
     c5.appendChild(ul2);
     p(c5, 'You do not need to trust this list. Run the port check with the bridge running: the bridge line should read <span class="saf-green">FINE</span> on <code>127.0.0.1</code>. If it ever shows anything else, that is a bug report, not a configuration option.');
 

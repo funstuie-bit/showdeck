@@ -83,8 +83,6 @@ function ensureStyles() {
 }
 
 registerTool('brand', {
-  title: 'Brand Kit',
-  group: 'MAKE',
   mount(el) {
     ensureStyles();
 
@@ -121,7 +119,6 @@ registerTool('brand', {
     const nameIn = document.createElement('input');
     nameIn.className = 'br-input';
     nameIn.placeholder = 'e.g. STUIE LIVE';
-    nameIn.value = data.name;
     nameField.append(nameLbl, nameIn);
 
     const tagField = document.createElement('div');
@@ -131,7 +128,6 @@ registerTool('brand', {
     const tagIn = document.createElement('input');
     tagIn.className = 'br-input';
     tagIn.placeholder = 'e.g. Late night builds & chaos';
-    tagIn.value = data.tagline;
     tagField.append(tagLbl, tagIn);
 
     // Colors
@@ -144,7 +140,6 @@ registerTool('brand', {
 
     const accentIn = document.createElement('input');
     accentIn.type = 'color';
-    accentIn.value = data.accent || '#e63946';
     accentIn.style.cssText = 'width:40px;height:30px;padding:0;border:1px solid var(--border);border-radius:6px;background:var(--bg);cursor:pointer';
     const swatchBox = document.createElement('div');
     swatchBox.className = 'br-swatches';
@@ -167,7 +162,6 @@ registerTool('brand', {
     txtColorLbl.textContent = 'Text:';
     const textColorIn = document.createElement('input');
     textColorIn.type = 'color';
-    textColorIn.value = data.textColor || '#ffffff';
     textColorIn.style.cssText = 'width:36px;height:30px;padding:0;border:1px solid var(--border);border-radius:6px;background:var(--bg);cursor:pointer';
 
     colorRow.append(accentIn, swatchBox, txtColorLbl, textColorIn);
@@ -205,8 +199,14 @@ registerTool('brand', {
       logoFile.value = '';
       if (!f) return;
       const reader = new FileReader();
+      reader.onerror = () => emitStatus('could not read logo file', 'err');
       reader.onload = () => {
-        data.logo = String(reader.result);
+        const logoUrl = String(reader.result || '');
+        if (logoUrl.length > brandStore.MAX_LOGO_CHARS) {
+          emitStatus('logo too large (max ~300 KB image) — not saved', 'err');
+          return;
+        }
+        data.logo = logoUrl;
         commit();
       };
       reader.readAsDataURL(f);
@@ -233,7 +233,6 @@ registerTool('brand', {
       const inp = document.createElement('input');
       inp.className = 'br-input';
       inp.placeholder = '@yourhandle';
-      inp.value = (data.handles && data.handles[key]) || '';
       inp.addEventListener('input', commit);
       handleInputs[key] = inp;
       f.append(l, inp);
@@ -309,10 +308,16 @@ registerTool('brand', {
     root.appendChild(grid);
     el.appendChild(root);
 
+    let commitSeq = 0;
     function commit() {
+      if (typeof data.logo === 'string' && data.logo.length > brandStore.MAX_LOGO_CHARS) {
+        emitStatus('logo exceeds max size — remove or pick a smaller image', 'err');
+        return;
+      }
       const handles = {};
       for (const [k] of HANDLES) handles[k] = handleInputs[k].value.trim();
-      data = brandStore.save({
+      const seq = ++commitSeq;
+      const { brand: savedBrand, stored, syncPromise } = brandStore.saveWithStatus({
         ...data,
         name: nameIn.value,
         tagline: tagIn.value,
@@ -320,9 +325,18 @@ registerTool('brand', {
         textColor: textColorIn.value,
         handles,
       });
+      data = savedBrand;
       busEmit('brand:changed', data);
       renderPreview();
-      emitStatus('brand kit saved & synced to OBS', 'ok');
+      if (!stored) emitStatus('brand kit updated in memory (browser storage blocked)', 'warn');
+      syncPromise.then((synced) => {
+        if (seq !== commitSeq || !root.isConnected) return;
+        if (stored && synced === true) emitStatus('brand kit saved & synced to OBS', 'ok');
+        else if (stored && synced === null) emitStatus('brand kit saved locally', 'ok');
+        else if (stored && synced === false) emitStatus('brand kit saved locally (OBS sync failed)', 'warn');
+        else if (!stored && synced === true) emitStatus('synced to OBS (browser storage blocked)', 'warn');
+        else emitStatus('brand kit save failed (browser storage blocked & OBS sync failed)', 'err');
+      });
     }
 
     function syncInputs() {
@@ -381,6 +395,8 @@ registerTool('brand', {
       renderPreview();
     });
 
+    syncInputs();
     renderPreview();
+    return () => offBrand();
   },
 });

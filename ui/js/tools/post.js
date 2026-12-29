@@ -6,11 +6,10 @@
 // matching and line-building live in ../core/post-core.js (pure,
 // node-tested). This file only renders, persists flag-word overrides under
 // localStorage key showdeck.post.flags, and copies to the clipboard.
-// Scoped styles arrive via a <style> element from this module — app.css is
-// never touched.
 
 import { registerTool, emitStatus } from '../main.js';
 import { get as getBrand } from '../store/brand.js';
+import { el } from '../core/dom-utils.js';
 import {
   PLATFORM_LIMITS,
   DEFAULT_FLAG_WORDS,
@@ -105,13 +104,6 @@ function ensureStyles() {
 
 // -- helpers ----------------------------------------------------------------
 
-function el(tag, cls, text) {
-  const node = document.createElement(tag);
-  if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
-}
-
 async function copyText(text, okMsg) {
   if (!text) {
     emitStatus('nothing to copy', 'warn');
@@ -142,6 +134,14 @@ async function copyText(text, okMsg) {
   }
 }
 
+function parseFlagWords(raw) {
+  const parsed = String(raw ?? '')
+    .split(',')
+    .map(w => w.trim().toLowerCase())
+    .filter(Boolean);
+  return parsed.length ? [...new Set(parsed)] : [...DEFAULT_FLAG_WORDS];
+}
+
 // Flag words from localStorage, falling back to the module defaults. An
 // empty or missing value means "use the defaults".
 function readFlagWords() {
@@ -151,11 +151,7 @@ function readFlagWords() {
   } catch {
     raw = null;
   }
-  const parsed = String(raw ?? '')
-    .split(',')
-    .map(w => w.trim().toLowerCase())
-    .filter(Boolean);
-  return parsed.length ? [...new Set(parsed)] : [...DEFAULT_FLAG_WORDS];
+  return parseFlagWords(raw);
 }
 
 // -- tool -------------------------------------------------------------------
@@ -247,21 +243,28 @@ function mount(root) {
   // -- flag word editor ----
   const editorBlock = el('div', 'post-block');
   editorBlock.appendChild(el('div', 'post-label', 'Flag words'));
+  let activeFlagWords = readFlagWords();
   const flagsInput = el('input', 'post-input');
   flagsInput.id = 'post-flag-input';
   flagsInput.placeholder = DEFAULT_FLAG_WORDS.join(', ');
-  flagsInput.value = readFlagWords().join(', ');
+  flagsInput.value = activeFlagWords.join(', ');
   flagsInput.addEventListener('change', () => {
+    const hasCustom = flagsInput.value.split(',').some(w => w.trim());
+    activeFlagWords = parseFlagWords(flagsInput.value);
+    if (!hasCustom) {
+      flagsInput.value = DEFAULT_FLAG_WORDS.join(', ');
+    }
+    let saved = true;
     try {
       localStorage.setItem(FLAGS_KEY, flagsInput.value);
     } catch {
-      // storage blocked (private mode etc.) — the in-memory words still work
-    }
-    if (!readFlagWords().length) {
-      flagsInput.value = DEFAULT_FLAG_WORDS.join(', ');
+      saved = false;
     }
     recompute();
-    emitStatus('flag words saved', 'ok');
+    emitStatus(
+      saved ? 'flag words saved' : 'flag words applied in memory (browser storage blocked)',
+      saved ? 'ok' : 'err'
+    );
   });
   editorBlock.appendChild(flagsInput);
   editorBlock.appendChild(
@@ -317,8 +320,7 @@ function mount(root) {
   captionInput.addEventListener('input', recompute);
 
   function renderFlags(caption) {
-    const words = readFlagWords();
-    const matches = findFlags(caption, words);
+    const matches = findFlags(caption, activeFlagWords);
     if (!matches.length) {
       flagsSummary.textContent = 'no flagged words';
     } else {
@@ -338,7 +340,6 @@ function mount(root) {
     // the first match
     flagsPreview.replaceChildren();
     let pos = 0;
-    let marked = false;
     for (const m of matches) {
       if (m.index < pos) continue;
       if (m.index > pos) {
@@ -347,13 +348,12 @@ function mount(root) {
       flagsPreview.appendChild(
         el('mark', null, caption.slice(m.index, m.index + m.word.length))
       );
-      marked = true;
       pos = m.index + m.word.length;
     }
     if (pos < caption.length) {
       flagsPreview.appendChild(document.createTextNode(caption.slice(pos)));
     }
-    if (!marked && !caption.length) {
+    if (!caption.length) {
       flagsPreview.appendChild(
         document.createTextNode('(caption preview with matches highlighted)')
       );

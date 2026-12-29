@@ -1,4 +1,3 @@
-// SHOWDECK mock event source (Phase 1).
 // Emits plausible internal-schema events forever — no TikTok credentials needed.
 
 const COMMENTS = [
@@ -35,6 +34,20 @@ function makeMockGenerator() {
   let scoreA = 0;
   let scoreB = 0;
 
+  function battleFrame(status, active, ts) {
+    return {
+      type: 'battle',
+      platform: 'tiktok',
+      status,
+      active,
+      competitors: [
+        { id: 'host', name: 'You (Host)', score: scoreA },
+        { id: 'rival', name: '@rival_live', score: scoreB },
+      ],
+      ts,
+    };
+  }
+
   return function randomEvent() {
     const user = randUser();
     const platform = pick(PLATFORMS);
@@ -46,17 +59,7 @@ function makeMockGenerator() {
       scoreA += 50 + Math.floor(Math.random() * 350);
       scoreB += 50 + Math.floor(Math.random() * 350);
       const active = battleTicks > 0;
-      return {
-        type: 'battle',
-        platform: 'tiktok',
-        status: active ? 'update' : 'end',
-        active,
-        competitors: [
-          { id: 'host', name: 'You (Host)', score: scoreA },
-          { id: 'rival', name: '@rival_live', score: scoreB },
-        ],
-        ts,
-      };
+      return battleFrame(active ? 'update' : 'end', active, ts);
     }
 
     if (roll < 0.08) {
@@ -70,17 +73,7 @@ function makeMockGenerator() {
       battleTicks = 5;
       scoreA = 120;
       scoreB = 95;
-      return {
-        type: 'battle',
-        platform: 'tiktok',
-        status: 'start',
-        active: true,
-        competitors: [
-          { id: 'host', name: 'You (Host)', score: scoreA },
-          { id: 'rival', name: '@rival_live', score: scoreB },
-        ],
-        ts,
-      };
+      return battleFrame('start', true, ts);
     }
     if (roll < 0.22) {
       const g = pick(GIFTS);

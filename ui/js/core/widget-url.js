@@ -1,13 +1,13 @@
 // Widget URL parameters for the OBS overlay route (#/overlay-live).
 //
 // The overlay URL grows optional params — ?widgets=likes,goal selects a
-// corner-widget subset, ?theme=light flips the palette, ?max= caps the
-// feed items, ?game= arms a mini-game — so an OBS browser source can be
+// widget subset, ?theme=light flips the palette, ?max= caps the feed
+// items, ?game= arms a mini-game — so an OBS browser source can be
 // configured by link alone, with no app round-trip. Defaults reproduce
-// the no-param behavior exactly (all four widgets, dark, 20 items).
+// the no-param behavior (all widgets, dark, 20 items).
 //
-// Pure module: no DOM, no fetch, node-testable. parseWidgetUrl is total:
-// junk input yields defaults, never a throw.
+// Pure module: no DOM, no fetch, node-testable. parseWidgetUrl and
+// parseOverlayOptions are total: junk input yields defaults, never a throw.
 
 /** The only widget names the widgets param accepts. */
 export const WIDGET_NAMES = ['likes', 'follow', 'gift', 'goal', 'featured', 'chat'];
@@ -26,23 +26,31 @@ function clampMax(n) {
 }
 
 /**
- * Parse a location.search-style string ('?widgets=likes,goal&theme=light')
- * into widget config. Total: any input returns a full config object.
+ * Extended parser for overlay-live: parses location.search-style strings
+ * into the full overlay config including layout ('horizontal' | 'vertical'),
+ * safezone (boolean), and chatTheme ('cards' | 'minimal' | 'neon').
+ * Total: any input returns a full config object with defaults.
  *
- * @param {string} search  location.search-style query string; anything a
- *                        WHATWG parser cannot read just means "no params".
+ * @param {string} search
  * @returns {{widgets: (string[] | null), theme: ('dark' | 'light'),
- *            max: number, game: ('likerace' | 'giftdrop' | null)}}
- *          widgets null means "render all four". Unknown params are
- *          ignored, never errors.
+ *            max: number, game: ('likerace' | 'giftdrop' | 'wheel' | 'timer' | null),
+ *            layout: ('horizontal' | 'vertical'), safezone: boolean,
+ *            chatTheme: ('cards' | 'minimal' | 'neon')}}
  */
-export function parseWidgetUrl(search) {
-  const out = { widgets: null, theme: 'dark', max: MAX_DEFAULT, game: null };
+export function parseOverlayOptions(search) {
+  const out = {
+    widgets: null,
+    theme: 'dark',
+    max: MAX_DEFAULT,
+    game: null,
+    layout: 'horizontal',
+    safezone: false,
+    chatTheme: 'cards',
+  };
 
   let params;
   try {
-    const s = typeof search === 'string' ? search : '';
-    let q = s;
+    let q = typeof search === 'string' ? search : '';
     // Tolerate a full URL by mistake: keep everything from the '?' on.
     const qAt = q.indexOf('?');
     if (qAt > 0) q = q.slice(qAt);
@@ -75,11 +83,33 @@ export function parseWidgetUrl(search) {
     if (Number.isFinite(n)) out.max = clampMax(n);
   }
 
-  // game: only the two known games, else no game.
+  // game: only known games, else no game.
   const rawGame = params.get('game');
   if (GAMES.includes(rawGame)) out.game = rawGame;
 
+  if (params.get('layout') === 'vertical') out.layout = 'vertical';
+  const sz = params.get('safezone');
+  if (sz === '1' || sz === 'true') out.safezone = true;
+  const ct = params.get('chatTheme');
+  if (CHAT_THEMES.includes(ct)) out.chatTheme = ct;
+
   return out;
+}
+
+/**
+ * Parse a location.search-style string ('?widgets=likes,goal&theme=light')
+ * into core widget config. Total: any input returns a full config object.
+ *
+ * @param {string} search  location.search-style query string; anything a
+ *                        WHATWG parser cannot read just means "no params".
+ * @returns {{widgets: (string[] | null), theme: ('dark' | 'light'),
+ *            max: number, game: ('likerace' | 'giftdrop' | 'wheel' | 'timer' | null)}}
+ *          widgets null means "render all". Unknown params are
+ *          ignored, never errors.
+ */
+export function parseWidgetUrl(search) {
+  const { widgets, theme, max, game } = parseOverlayOptions(search);
+  return { widgets, theme, max, game };
 }
 
 /**
@@ -119,33 +149,4 @@ export function buildWidgetUrl(base, opts) {
   }
 
   return parts.length > 0 ? `${base}?${parts.join('&')}` : base;
-}
-
-/**
- * Extended parser for overlay-live: includes layout ('horizontal' | 'vertical'),
- * safezone (boolean), and chatTheme ('cards' | 'minimal' | 'neon') alongside
- * the core parseWidgetUrl contract.
- * @param {string} search
- */
-export function parseOverlayOptions(search) {
-  const core = parseWidgetUrl(search);
-  let layout = 'horizontal';
-  let safezone = false;
-  let chatTheme = 'cards';
-  try {
-    let q = typeof search === 'string' ? search : '';
-    const qAt = q.indexOf('?');
-    if (qAt > 0) q = q.slice(qAt);
-    const hashAt = q.indexOf('#');
-    if (hashAt !== -1) q = q.slice(0, hashAt);
-    const params = new URLSearchParams(q);
-    if (params.get('layout') === 'vertical') layout = 'vertical';
-    const sz = params.get('safezone');
-    if (sz === '1' || sz === 'true') safezone = true;
-    const ct = params.get('chatTheme');
-    if (CHAT_THEMES.includes(ct)) chatTheme = ct;
-  } catch {
-    // keep defaults
-  }
-  return { ...core, layout, safezone, chatTheme };
 }

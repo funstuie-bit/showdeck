@@ -2,7 +2,10 @@
 // Persists to localStorage AND syncs with the local bridge (/state) so OBS
 // browser sources always see your real brand colors, name, tagline & logo.
 
+import { downloadJson } from '../core/dom-utils.js';
+
 const KEY = 'showdeck.brand';
+export const MAX_LOGO_CHARS = 400_000;
 
 const DEFAULTS = {
   name: '',
@@ -58,19 +61,21 @@ function readStorage() {
 function writeStorage(data) {
   try {
     localStorage.setItem(KEY, JSON.stringify(data));
+    return true;
   } catch {
     // storage unavailable — keep the in-memory state anyway
+    return false;
   }
 }
 
 function syncToBridge(data) {
-  if (typeof fetch !== 'function' || typeof location === 'undefined') return;
-  if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
-  fetch('/state', {
+  if (typeof fetch !== 'function' || typeof location === 'undefined') return Promise.resolve(null);
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') return Promise.resolve(null);
+  return fetch('/state', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
     body: JSON.stringify({ brand: data }),
-  }).catch(() => {});
+  }).then((r) => Boolean(r && r.ok)).catch(() => false);
 }
 
 export function load() {
@@ -78,19 +83,21 @@ export function load() {
   return get();
 }
 
-export function save(data, { sync = true } = {}) {
+export function saveWithStatus(data, { sync = true } = {}) {
   state = normalize(data);
-  writeStorage(state);
-  if (sync) syncToBridge(state);
-  return get();
+  const stored = writeStorage(state);
+  const syncPromise = sync ? syncToBridge(state) : Promise.resolve(null);
+  return { brand: get(), stored, syncPromise };
+}
+
+export function save(data, { sync = true } = {}) {
+  return saveWithStatus(data, { sync }).brand;
 }
 
 /** Apply brand state pushed from the bridge (no echo POST). */
 export function applyRemote(data) {
   if (!data || typeof data !== 'object') return get();
-  state = normalize(data);
-  writeStorage(state);
-  return get();
+  return save(data, { sync: false });
 }
 
 export function get() {
@@ -99,18 +106,7 @@ export function get() {
 }
 
 export function exportFile() {
-  const data = get();
-  const blob = new Blob([JSON.stringify(data, null, 2)], {
-    type: 'application/json',
-  });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'showdeck-brand.json';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadJson(get(), 'showdeck-brand.json');
 }
 
 export function importFile(file) {
@@ -130,6 +126,10 @@ export function importFile(file) {
         typeof parsed.name !== 'string' || !parsed.name.trim()
       ) {
         reject(new Error('brand file must include a name'));
+        return;
+      }
+      if (typeof parsed.logo === 'string' && parsed.logo.length > MAX_LOGO_CHARS) {
+        reject(new Error('logo exceeds 400,000-character limit'));
         return;
       }
       resolve(save(parsed));
