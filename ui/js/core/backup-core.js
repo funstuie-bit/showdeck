@@ -9,6 +9,27 @@ function clone(v) {
   return JSON.parse(JSON.stringify(v));
 }
 
+function nonNegNum(v, fallback) {
+  if (v === '' || v === null || v === undefined) return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+function isValidRuleRow(r) {
+  return Boolean(
+    r &&
+    typeof r === 'object' &&
+    !Array.isArray(r) &&
+    r.when &&
+    typeof r.when === 'object' &&
+    !Array.isArray(r.when) &&
+    typeof r.when.type === 'string' &&
+    r.when.type.trim() !== '' &&
+    Array.isArray(r.then) &&
+    r.then.every((a) => a && typeof a === 'object' && !Array.isArray(a) && typeof a.do === 'string' && a.do.trim() !== '')
+  );
+}
+
 /**
  * Build a versioned, portable SHOWDECK settings backup object.
  */
@@ -33,23 +54,23 @@ export function buildBackupPayload({
 
   const cleanTimer = timer && typeof timer === 'object'
     ? {
-        remainingSec: Number(timer.remainingSec) || 1800,
+        remainingSec: Math.floor(nonNegNum(timer.remainingSec, 1800)),
         label: String(timer.label || 'SUBATHON TIMER'),
-        secPerFollow: Number(timer.secPerFollow) || 30,
-        secPerSub: Number(timer.secPerSub) || 300,
-        secPerDiamond: Number(timer.secPerDiamond) || 1,
+        secPerFollow: nonNegNum(timer.secPerFollow, 30),
+        secPerSub: nonNegNum(timer.secPerSub, 300),
+        secPerDiamond: nonNegNum(timer.secPerDiamond, 1),
       }
     : null;
 
   const cleanRules = Array.isArray(rules)
     ? rules
-        .filter((r) => r && typeof r === 'object' && r.when && Array.isArray(r.then))
+        .filter(isValidRuleRow)
         .map((r) => ({
           id: typeof r.id === 'string' ? r.id : '',
           enabled: r.enabled !== false,
           when: clone(r.when),
           then: clone(r.then),
-          cooldown: Number.isFinite(Number(r.cooldown)) ? Number(r.cooldown) : 10,
+          cooldown: nonNegNum(r.cooldown, 10),
         }))
     : [];
 
@@ -91,34 +112,63 @@ export function parseBackupPayload(rawText) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ok: false, error: 'Backup file has an invalid structure.' };
   }
-  if (parsed.format && parsed.format !== BACKUP_FORMAT) {
-    return { ok: false, error: `Unsupported backup format: "${parsed.format}".` };
+  if (parsed.format !== BACKUP_FORMAT) {
+    return {
+      ok: false,
+      error: parsed.format
+        ? `Unsupported backup format: "${parsed.format}".`
+        : 'Missing SHOWDECK backup format header.',
+    };
+  }
+  if (parsed.schemaVersion !== undefined && parsed.schemaVersion !== BACKUP_SCHEMA_VERSION) {
+    return { ok: false, error: `Unsupported backup schema version: ${parsed.schemaVersion}.` };
   }
 
-  const settings = parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings)
-    ? parsed.settings
-    : null;
-  const rules = Array.isArray(parsed.rules)
-    ? parsed.rules.filter((r) => r && typeof r === 'object' && r.when && typeof r.when === 'object' && Array.isArray(r.then))
-    : null;
-  const loyaltyConfig = parsed.loyaltyConfig && typeof parsed.loyaltyConfig === 'object' && !Array.isArray(parsed.loyaltyConfig)
-    ? parsed.loyaltyConfig
-    : null;
+  let settings = null;
+  if ('settings' in parsed && parsed.settings !== undefined) {
+    if (!parsed.settings || typeof parsed.settings !== 'object' || Array.isArray(parsed.settings)) {
+      return { ok: false, error: 'Backup settings section must be an object.' };
+    }
+    settings = parsed.settings;
+  }
+
+  let rules = null;
+  if ('rules' in parsed && parsed.rules !== undefined) {
+    if (!Array.isArray(parsed.rules)) {
+      return { ok: false, error: 'Backup rules must be an array.' };
+    }
+    for (let i = 0; i < parsed.rules.length; i++) {
+      if (!isValidRuleRow(parsed.rules[i])) {
+        return { ok: false, error: `Backup contains an invalid rule at index ${i}.` };
+      }
+    }
+    rules = clone(parsed.rules);
+  }
+
+  let loyaltyConfig = null;
+  if ('loyaltyConfig' in parsed && parsed.loyaltyConfig !== undefined && parsed.loyaltyConfig !== null) {
+    if (typeof parsed.loyaltyConfig !== 'object' || Array.isArray(parsed.loyaltyConfig)) {
+      return { ok: false, error: 'Backup loyaltyConfig must be an object.' };
+    }
+    loyaltyConfig = parsed.loyaltyConfig;
+  }
+
   const ui = parsed.ui && typeof parsed.ui === 'object' && !Array.isArray(parsed.ui)
     ? parsed.ui
     : {};
 
   if (!settings && !rules && !loyaltyConfig) {
-    return { ok: false, error: 'This JSON file does not contain SHOWDECK settings or rules.' };
+    return { ok: false, error: 'This backup file does not contain SHOWDECK settings or rules.' };
   }
 
   const statePatch = {};
   if (settings) {
     for (const key of ['brand', 'goals', 'games', 'moderation', 'highlights', 'wheel', 'timer', 'tts']) {
-      if (settings[key] && typeof settings[key] === 'object') {
+      if (settings[key] && typeof settings[key] === 'object' && !Array.isArray(settings[key])) {
         statePatch[key] = clone(settings[key]);
       }
     }
+    // Preserve single-goal compatibility mirror for bridge state & legacy consumers (core26).
     if (statePatch.goals && Number(statePatch.goals.diamonds) > 0) {
       statePatch.goal = { target: Math.floor(Number(statePatch.goals.diamonds)) };
     }

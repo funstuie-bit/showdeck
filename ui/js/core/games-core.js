@@ -45,18 +45,12 @@ export function makeLikeRace(opts = {}) {
   let doneFlag = false;
   let completionTs = null;
 
-  // The router has no unmount hook and the widget has no tick of its own,
-  // so the reset is lazy: a LATER onLike or progress call performs it once
+  // Reset is lazy on a later onLike or progress call once
   // nowMs >= completionTs + resetDelayMs. done() is a plain flag read —
   // it never consults the clock, so fake-time tests stay deterministic.
   function performAutoReset(nowMs) {
     if (!doneFlag) return;
-    if (nowMs >= completionTs + resetDelayMs) {
-      total = 0;
-      armed = 0;
-      doneFlag = false;
-      completionTs = null;
-    }
+    if (nowMs >= completionTs + resetDelayMs) reset();
   }
 
   /**
@@ -212,8 +206,7 @@ export function makeGiftDrop(opts = {}) {
   }
 
   /**
-   * Return the pending drop payloads and clear the queue — the widget
-   * drains it on every gift event and on its interval tick.
+   * Return the pending drop payloads and clear the queue as gifts are drained.
    * @returns {Array<{user: string, gift: string, coins: number}>}
    */
   function drops() {
