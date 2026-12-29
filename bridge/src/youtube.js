@@ -3,9 +3,6 @@
 // Accepts a YouTube channel handle (@name), channel ID (UC...), video ID, or
 // full watch/live URL, extracts the InnerTube live chat continuation token
 // from the public watch page, and polls get_live_chat cleanly.
-//
-// Pure parsing functions (normalizeYoutubeTarget, extractYoutubeBootstrap,
-// parseYoutubeChatActions) are unit-tested directly in bridge/tests/.
 
 const USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -197,11 +194,11 @@ export function parseYoutubeChatActions(json, ts = Date.now()) {
  * @param {string} target  @handle, channel ID, video ID, or YouTube Live URL
  * @param {{ emit: (ev: object) => void, status?: (s: string) => void }} opts
  */
-export async function connectYoutube(target, { emit, status } = {}) {
+export async function connectYoutube(target, { emit, status, fetchImpl = fetch } = {}) {
   const parsed = normalizeYoutubeTarget(target);
   if (!parsed) throw new Error('Enter a YouTube @handle, video ID, or Live URL');
 
-  const pageRes = await fetch(parsed.watchUrl, {
+  const pageRes = await fetchImpl(parsed.watchUrl, {
     headers: { 'User-Agent': USER_AGENT, 'Accept-Language': 'en-US,en;q=0.9' },
   });
   if (!pageRes.ok) {
@@ -216,14 +213,16 @@ export async function connectYoutube(target, { emit, status } = {}) {
   let continuation = boot.continuation;
   let closed = false;
   let timer = null;
+  let activeAbort = null;
   let firstPoll = true;
 
   status?.('connected');
 
   async function poll() {
     if (closed || !continuation) return;
+    activeAbort = typeof AbortController === 'function' ? new AbortController() : null;
     try {
-      const res = await fetch(
+      const res = await fetchImpl(
         `https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?key=${encodeURIComponent(boot.apiKey)}`,
         {
           method: 'POST',
@@ -231,6 +230,7 @@ export async function connectYoutube(target, { emit, status } = {}) {
             'Content-Type': 'application/json',
             'User-Agent': USER_AGENT,
           },
+          ...(activeAbort ? { signal: activeAbort.signal } : {}),
           body: JSON.stringify({
             context: {
               client: {
@@ -242,14 +242,20 @@ export async function connectYoutube(target, { emit, status } = {}) {
           }),
         }
       );
+      if (closed) return;
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = await res.json();
+      if (closed) return;
       const parsedChat = parseYoutubeChatActions(data);
       // Skip emitting historical backlog on the very first poll so old chat doesn't trigger rules
       if (!firstPoll) {
-        for (const ev of parsedChat.events) emit(ev);
+        for (const ev of parsedChat.events) {
+          if (closed) return;
+          emit(ev);
+        }
       }
       firstPoll = false;
+      if (closed) return;
       if (parsedChat.nextContinuation) {
         continuation = parsedChat.nextContinuation;
         status?.('connected');
@@ -261,6 +267,8 @@ export async function connectYoutube(target, { emit, status } = {}) {
       if (closed) return;
       status?.('reconnecting');
       timer = setTimeout(poll, 4500);
+    } finally {
+      activeAbort = null;
     }
   }
 
@@ -269,8 +277,10 @@ export async function connectYoutube(target, { emit, status } = {}) {
   return {
     channel: parsed.label,
     disconnect() {
+      if (closed) return;
       closed = true;
       clearTimeout(timer);
+      try { activeAbort?.abort(); } catch { /* ignore */ }
       status?.('disconnected');
     },
   };

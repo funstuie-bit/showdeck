@@ -158,9 +158,13 @@ function wireGlobalShellControls() {
     stopBtn.dataset.wired = '1';
     stopBtn.addEventListener('click', async () => {
       stopBtn.disabled = true;
-      await switchBridgeSource({ mode: 'idle', saveConf: true });
-      stopBtn.disabled = false;
-      emitStatus('stream disconnected — standby', 'warn');
+      try {
+        const res = await switchBridgeSource({ mode: 'idle', saveConf: true });
+        if (res && res.ok) emitStatus('stream disconnected — standby', 'warn');
+        else emitStatus((res && res.error) || 'could not disconnect stream', 'err');
+      } finally {
+        stopBtn.disabled = false;
+      }
     });
   }
 
@@ -384,8 +388,12 @@ registerTool('home', {
     activeStopBtn.className = 'hm-btn danger';
     activeStopBtn.addEventListener('click', async () => {
       activeStopBtn.disabled = true;
-      await switchBridgeSource({ mode: 'idle', saveConf: true });
-      activeStopBtn.disabled = false;
+      try {
+        const res = await switchBridgeSource({ mode: 'idle', saveConf: true });
+        if (!res || !res.ok) emitStatus((res && res.error) || 'could not stop stream', 'err');
+      } finally {
+        activeStopBtn.disabled = false;
+      }
     });
     activeBanner.append(activeInfo, activeStopBtn);
     root.appendChild(activeBanner);
@@ -393,13 +401,18 @@ registerTool('home', {
     primaryBtn.addEventListener('click', async () => {
       const s = getState();
       primaryBtn.disabled = true;
-      if (s.meta.mode === 'mock' || s.meta.mode === 'tiktok') {
-        await switchBridgeSource({ mode: 'idle', saveConf: true });
-      } else {
-        await switchBridgeSource({ mode: 'mock', saveConf: false });
-        location.hash = '#/live';
+      try {
+        if (s.meta.mode === 'mock' || s.meta.mode === 'tiktok') {
+          const res = await switchBridgeSource({ mode: 'idle', saveConf: true });
+          if (!res || !res.ok) emitStatus((res && res.error) || 'could not stop stream', 'err');
+        } else {
+          const res = await switchBridgeSource({ mode: 'mock', saveConf: false });
+          if (res && res.ok) location.hash = '#/live';
+          else emitStatus((res && res.error) || 'could not start demo mode', 'err');
+        }
+      } finally {
+        primaryBtn.disabled = false;
       }
-      primaryBtn.disabled = false;
     });
 
     // Top 2-col: Quick Setup Guide + Pre-Stream Checklist
