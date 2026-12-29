@@ -36,6 +36,8 @@ let alertTimer = null;
 let featuredHideTimer = null;
 let pollInst = null;
 let giveawayInst = null;
+let receivedWsHydrate = false;
+let receivedLiveEvent = false;
 
 const state = {
   stats: { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0, viewers: 0, peakViewers: 0 },
@@ -348,10 +350,9 @@ function handleEvent(ev) {
     case 'comment':
       state.stats.comments += 1;
       break;
-    default:
-      break;
   }
 
+  receivedLiveEvent = true;
   state.feed.unshift(enriched);
   if (state.feed.length > FEED_LIMIT) state.feed.length = FEED_LIMIT;
 
@@ -427,16 +428,111 @@ function applyBridgeState(remote) {
     state.games = sanitizeGames(remote.games);
     writeGamesLocal(state.games);
   }
-  if (remote.moderation) state.moderation = { ...state.moderation, ...remote.moderation };
+  if (remote.moderation) {
+    state.moderation = { ...state.moderation, ...remote.moderation };
+    reapplyFeedModeration();
+  }
   if (remote.highlights) state.highlights = { ...state.highlights, ...remote.highlights };
-  if (remote.poll) state.poll = remote.poll;
-  if (remote.giveaway) state.giveaway = remote.giveaway;
+  if (remote.poll) {
+    state.poll = remote.poll;
+    if (!isObsRoute()) {
+      if (remote.poll.active && !pollInst && Array.isArray(remote.poll.options) && remote.poll.options.length >= 2) {
+        pollInst = makePoll({
+          question: remote.poll.question,
+          options: remote.poll.options.map((o) => o.label),
+          initialCounts: remote.poll.options.map((o) => Number(o.votes) || 0),
+        });
+      } else if (!remote.poll.active) {
+        pollInst = null;
+      }
+    }
+  }
+  if (remote.giveaway) {
+    state.giveaway = remote.giveaway;
+    if (!isObsRoute()) {
+      const g = remote.giveaway;
+      const previewList = Array.isArray(g.entrants) ? g.entrants : [];
+      const count = Math.max(0, Number(g.entrantsCount) || 0);
+      if (g.active && !giveawayInst) {
+        if (count <= previewList.length) {
+          giveawayInst = makeGiveaway({
+            keyword: g.keyword,
+            gifterWeight: g.gifterWeight,
+            initialEntrants: previewList,
+            initialWinner: g.winner || null,
+            active: true,
+          });
+        } else {
+          // Entrant list exceeded the 50-name preview and cannot be rebuilt authoritatively after reload.
+          state.giveaway = { ...g, active: false };
+          postState({ giveaway: state.giveaway });
+          addActionLog('giveaway closed after reload (more than 50 entrants could not be restored)');
+        }
+      } else if (!g.active && !giveawayInst && count > 0 && count <= previewList.length) {
+        giveawayInst = makeGiveaway({
+          keyword: g.keyword,
+          gifterWeight: g.gifterWeight,
+          initialEntrants: previewList,
+          initialWinner: g.winner || null,
+          active: false,
+        });
+      } else if (!g.active && count === 0) {
+        giveawayInst = null;
+      }
+    }
+  }
   if (remote.wheel) state.wheel = remote.wheel;
   if (remote.timer) state.timer = { ...state.timer, ...remote.timer };
   if (remote.tts) state.tts = { ...state.tts, ...remote.tts };
   if ('featured' in remote) state.featured = remote.featured || null;
   if ('producerCue' in remote) state.producerCue = remote.producerCue || null;
   busEmit('session:updated', { kind: 'state' });
+}
+
+function hydrateFeedEvent(ev) {
+  if (!ev || typeof ev !== 'object') return ev;
+  const copy = { ...ev };
+  delete copy._blocked;
+  const mod = checkModeration(copy, state.moderation);
+  return mod.allowed ? copy : { ...copy, _blocked: mod.reason };
+}
+
+function reapplyFeedModeration() {
+  if (!state.feed.length) return;
+  state.feed = state.feed.map(hydrateFeedEvent);
+}
+
+function applySessionSnapshot(sess, { replaceFeed = false } = {}) {
+  if (!sess || typeof sess !== 'object') return;
+  if (sess.stats) state.stats = { ...state.stats, ...sess.stats };
+  if ('startedAt' in sess) state.startedAt = sess.startedAt;
+  if ('battle' in sess) state.battle = sess.battle;
+  if (sess.topGifter) state.topGifter = { ...sess.topGifter };
+  if ('latestFollower' in sess) state.latestFollower = sess.latestFollower;
+
+  state.giftTotals.clear();
+  if (sess.giftTotals && typeof sess.giftTotals === 'object') {
+    for (const [u, tot] of Object.entries(sess.giftTotals)) {
+      const n = Number(tot) || 0;
+      if (n > 0) state.giftTotals.set(u, n);
+    }
+  } else {
+    if (Array.isArray(sess.recentEvents)) {
+      for (const ev of sess.recentEvents) {
+        if (ev && ev.type === 'gift') {
+          const u = ev.user || 'unknown';
+          state.giftTotals.set(u, (state.giftTotals.get(u) || 0) + (Number(ev.diamonds) || 0));
+        }
+      }
+    }
+    if (state.topGifter.user && state.topGifter.total > (state.giftTotals.get(state.topGifter.user) || 0)) {
+      state.giftTotals.set(state.topGifter.user, state.topGifter.total);
+    }
+  }
+
+  if (Array.isArray(sess.recentEvents) && (replaceFeed || state.feed.length === 0)) {
+    state.feed = sess.recentEvents.slice().reverse().slice(0, FEED_LIMIT).map(hydrateFeedEvent);
+  }
 }
 
 // -- public API -------------------------------------------------------------
@@ -482,27 +578,17 @@ export function initSession() {
     busEmit('session:updated', { kind: 'media' });
   });
   busOn('bridge-wheel-spin', (spin) => {
-    if (spin) {
-      state.wheel.lastSpin = spin;
-      busEmit('session:updated', { kind: 'wheel' });
-    }
+    state.wheel.lastSpin = spin;
+    busEmit('session:updated', { kind: 'wheel' });
   });
   busOn('loyalty-updated', (loyalty) => {
-    if (loyalty) {
-      state.loyalty = loyalty;
-      busEmit('session:updated', { kind: 'loyalty' });
-    }
+    state.loyalty = loyalty;
+    busEmit('session:updated', { kind: 'loyalty' });
   });
   busOn('session-hydrate', (sess) => {
     if (!sess || typeof sess !== 'object') return;
-    if (sess.stats) state.stats = { ...state.stats, ...sess.stats };
-    if ('startedAt' in sess) state.startedAt = sess.startedAt;
-    if ('battle' in sess) state.battle = sess.battle;
-    if (sess.topGifter) state.topGifter = { ...sess.topGifter };
-    if ('latestFollower' in sess) state.latestFollower = sess.latestFollower;
-    if (Array.isArray(sess.recentEvents)) {
-      state.feed = sess.recentEvents.slice().reverse().slice(0, FEED_LIMIT);
-    }
+    receivedWsHydrate = true;
+    applySessionSnapshot(sess, { replaceFeed: true });
     busEmit('session:updated', { kind: 'stats' });
   });
 
@@ -533,15 +619,8 @@ export async function refreshStatus() {
     if (Array.isArray(data.media)) state.media = data.media;
     if (data.loyalty) state.loyalty = data.loyalty;
     if (data.state) applyBridgeState(data.state);
-    if (data.liveSession) {
-      if (data.liveSession.stats) state.stats = { ...state.stats, ...data.liveSession.stats };
-      if ('startedAt' in data.liveSession) state.startedAt = data.liveSession.startedAt;
-      if ('battle' in data.liveSession) state.battle = data.liveSession.battle;
-      if (data.liveSession.topGifter) state.topGifter = { ...data.liveSession.topGifter };
-      if ('latestFollower' in data.liveSession) state.latestFollower = data.liveSession.latestFollower;
-      if (Array.isArray(data.liveSession.recentEvents) && state.feed.length === 0) {
-        state.feed = data.liveSession.recentEvents.slice().reverse().slice(0, FEED_LIMIT);
-      }
+    if (data.liveSession && !receivedWsHydrate && !receivedLiveEvent) {
+      applySessionSnapshot(data.liveSession, { replaceFeed: false });
     }
     if (Array.isArray(data.sounds)) await sounds.syncCustom(data.sounds);
     busEmit('session:updated', { kind: 'status' });
@@ -597,6 +676,7 @@ export function setGamesConfig(patch) {
 
 export function setModeration(patch) {
   state.moderation = { ...state.moderation, ...patch };
+  reapplyFeedModeration();
   postState({ moderation: state.moderation });
   busEmit('session:updated', { kind: 'moderation' });
   return state.moderation;

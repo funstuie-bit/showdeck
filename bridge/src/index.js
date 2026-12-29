@@ -285,8 +285,12 @@ async function main() {
   let liveTopGifter = { user: null, total: 0 };
   let liveLatestFollower = null;
   let liveRecentEvents = []; // chronological (oldest -> newest)
+  let liveSessionEpoch = 1;
+  let liveSessionSeq = 0;
 
   function resetLiveSession() {
+    liveSessionEpoch += 1;
+    liveSessionSeq = 0;
     liveStats = { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0, viewers: 0, peakViewers: 0 };
     liveBattle = null;
     liveGiftTotals = new Map();
@@ -297,6 +301,7 @@ async function main() {
 
   function recordLiveEvent(ev) {
     if (!ev || typeof ev !== 'object' || ev.type === 'system') return;
+    liveSessionSeq += 1;
     switch (ev.type) {
       case 'viewers': {
         const v = Math.max(0, Math.floor(Number(ev.count) || 0));
@@ -343,10 +348,13 @@ async function main() {
 
   function liveSessionSnapshot() {
     return {
+      epoch: liveSessionEpoch,
+      seq: liveSessionSeq,
       stats: { ...liveStats },
       startedAt: liveStartedAt,
       battle: liveBattle ? { ...liveBattle, competitors: liveBattle.competitors.map((c) => ({ ...c })) } : null,
       topGifter: { ...liveTopGifter },
+      giftTotals: Object.fromEntries(liveGiftTotals),
       latestFollower: liveLatestFollower,
       recentEvents: liveRecentEvents.slice(),
     };
