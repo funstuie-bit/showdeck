@@ -195,21 +195,33 @@ export function sanitizeTimer(raw) {
   };
 }
 
+export function isLoopbackHttpUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return false;
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    return h === '127.0.0.1' || h === 'localhost' || h === '::1' || h === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
 export function sanitizeTts(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const clamp = (v, lo, hi, def) => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def;
   };
+  const url = typeof r.customUrl === 'string' ? r.customUrl.trim() : '';
   return {
     enabled: r.enabled !== false,
     voiceName: typeof r.voiceName === 'string' ? r.voiceName.slice(0, 120) : '',
     rate: clamp(r.rate, 0.5, 2.0, 1),
     pitch: clamp(r.pitch, 0.5, 2.0, 1),
     maxChars: Math.floor(clamp(r.maxChars, 20, 500, 180)),
-    customUrl: typeof r.customUrl === 'string' && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(r.customUrl.trim())
-      ? r.customUrl.trim().slice(0, 200)
-      : '',
+    customUrl: isLoopbackHttpUrl(url) ? url.slice(0, 200) : '',
   };
 }
 

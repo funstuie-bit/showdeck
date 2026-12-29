@@ -109,10 +109,13 @@ export function makeSounds() {
   }
 
   const synths = { chime: synthChime, airhorn: synthAirhorn, pop: synthPop };
+  const synthBuffers = new Map(); // id -> built-in AudioBuffer fallback
+  const loadGen = new Map(); // id -> monotonic counter to drop stale decodes
   for (const id of SOUND_IDS) {
     synths[id]()
       .then((buffer) => {
-        if (!cache.has(id)) cache.set(id, buffer); // a load()ed file wins
+        synthBuffers.set(id, buffer);
+        if (!customFiles.has(id) && !cache.has(id)) cache.set(id, buffer); // a load()ed file wins
       })
       .catch((err) => console.warn('[sounds] synth "' + id + '" failed:', err));
   }
@@ -127,6 +130,15 @@ export function makeSounds() {
   // Sources currently sounding. Immediate plays overlap, so this is a set
   // (stop() kills them all), cleaned as each source ends.
   const live = new Set();
+  let queuedSource = null;
+
+  function stopQueuedSource() {
+    if (!queuedSource) return;
+    const prev = queuedSource;
+    queuedSource = null;
+    live.delete(prev);
+    try { prev.stop(); } catch { /* already ended */ }
+  }
 
   // The drain: created lazily on the first queued play, cleared by stop()
   // and once the queue is fully drained (idle costs no timer).
@@ -137,7 +149,7 @@ export function makeSounds() {
     drainTimer = setInterval(() => {
       const item = queue.pop(Date.now());
       if (item) {
-        schedule(item.id, item.gain); // same checks + warns as play()
+        schedule(item.id, item.gain, { trackQueued: true }); // same checks + warns as play()
       } else if (queue.size() === 0) {
         clearInterval(drainTimer); // nothing waiting, nothing sounding
         drainTimer = null;
@@ -155,10 +167,13 @@ export function makeSounds() {
    * @returns {Promise<AudioBuffer>}
    */
   async function load(id, url) {
+    const gen = (loadGen.get(id) || 0) + 1;
+    loadGen.set(id, gen);
     const res = await fetch(url);
     if (!res.ok) throw new Error('sounds.load("' + id + '"): HTTP ' + res.status);
     const bytes = await res.arrayBuffer();
     const buffer = await ctx.decodeAudioData(bytes);
+    if (loadGen.get(id) !== gen) return buffer;
     cache.set(id, buffer);
     return buffer;
   }
@@ -170,9 +185,10 @@ export function makeSounds() {
    * the context is suspended is consumed with that warn (no retry).
    * @param {string} id
    * @param {number} gain
+   * @param {{ trackQueued?: boolean }} [opts]
    * @returns {boolean} true when a sound was actually scheduled
    */
-  function schedule(id, gain) {
+  function schedule(id, gain, { trackQueued = false } = {}) {
     const buffer = cache.get(id);
     if (!buffer) {
       console.warn('[sounds] play("' + id + '"): not loaded');
@@ -187,9 +203,13 @@ export function makeSounds() {
     const out = ctx.createGain();
     out.gain.value = gain;
     src.connect(out).connect(ctx.destination);
-    src.onended = () => live.delete(src);
+    src.onended = () => {
+      live.delete(src);
+      if (queuedSource === src) queuedSource = null;
+    };
     src.start();
     live.add(src);
+    if (trackQueued) queuedSource = src;
     return true;
   }
 
@@ -222,13 +242,12 @@ export function makeSounds() {
       ensureDrain();
       return true;
     }
-    // interrupt: the push flushes the slot + waiters and parks the item
-    // as the sole waiter; popping it straight back out claims the slot
-    // for this clip (later queue pushes wait behind it, and the drain
-    // never double-schedules it) — then it sounds NOW.
+    // interrupt: stop the currently sounding queued clip (leaving independent
+    // overlap sounds alone), flush the slot + waiters, claim the slot, and play NOW.
+    stopQueuedSource();
     queue.push(item);
     queue.pop(Date.now());
-    return schedule(id, gain);
+    return schedule(id, gain, { trackQueued: true });
   }
 
   /**
@@ -241,6 +260,7 @@ export function makeSounds() {
       clearInterval(drainTimer);
       drainTimer = null;
     }
+    queuedSource = null;
     for (const src of live) {
       try {
         src.stop();
@@ -253,27 +273,23 @@ export function makeSounds() {
 
   const customFiles = new Map(); // id -> { id, filename, url }
 
-  async function syncCustom(list) {
-    let items = list;
-    if (!Array.isArray(items)) {
-      try {
-        const res = await fetch('/api/sounds');
-        if (!res.ok) return listIds();
-        const data = await res.json();
-        items = Array.isArray(data.sounds) ? data.sounds : [];
-      } catch {
-        return listIds();
-      }
-    }
-    const nextIds = new Set(items.map((x) => x.id));
-    // Drop removed custom sounds (never drop built-in synths)
-    for (const oldId of customFiles.keys()) {
+  async function syncCustom(items = []) {
+    const list = Array.isArray(items) ? items : [];
+    const nextIds = new Set(list.map((x) => x.id));
+    // Drop removed custom sounds and restore built-in synths if overridden (live32)
+    for (const oldId of Array.from(customFiles.keys())) {
       if (!nextIds.has(oldId)) {
         customFiles.delete(oldId);
-        if (!SOUND_IDS.includes(oldId)) cache.delete(oldId);
+        loadGen.set(oldId, (loadGen.get(oldId) || 0) + 1);
+        if (SOUND_IDS.includes(oldId)) {
+          if (synthBuffers.has(oldId)) cache.set(oldId, synthBuffers.get(oldId));
+          else cache.delete(oldId);
+        } else {
+          cache.delete(oldId);
+        }
       }
     }
-    for (const item of items) {
+    for (const item of list) {
       customFiles.set(item.id, item);
       load(item.id, item.url).catch((err) =>
         console.warn('[sounds] failed to decode "' + item.filename + '":', err)
