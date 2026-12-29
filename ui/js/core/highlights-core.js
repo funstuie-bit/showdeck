@@ -89,3 +89,28 @@ export function matchesChatSearch(ev, query) {
   const fields = [ev.user, ev.text, ev.gift, ev.platform, ev.type];
   return fields.some((f) => typeof f === 'string' && f.toLowerCase().includes(q));
 }
+
+/**
+ * Merge a battle start/armies/end event into the previous battle state,
+ * preserving competitor names when score-only armies frames arrive.
+ */
+export function mergeBattleState(prev, ev) {
+  const prevList = (prev && Array.isArray(prev.competitors)) ? prev.competitors : [];
+  const incoming = Array.isArray(ev && ev.competitors) ? ev.competitors : [];
+  const competitors = incoming.length > 0
+    ? incoming.map((c, idx) => {
+        const match = prevList.find((p) => p.id && c.id && String(p.id) === String(c.id)) || prevList[idx];
+        return {
+          id: String(c.id || idx),
+          name: c.name || (match && match.name) || `Host ${idx + 1}`,
+          score: Math.max(0, Math.floor(Number(c.score) || 0)),
+        };
+      })
+    : prevList.map((p) => ({ ...p }));
+  return {
+    active: Boolean(ev && ev.active),
+    status: (ev && ev.status) || (ev && ev.active ? 'update' : 'end'),
+    competitors,
+    updatedAt: Number(ev && ev.ts) || Date.now(),
+  };
+}

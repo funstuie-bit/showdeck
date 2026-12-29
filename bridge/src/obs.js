@@ -1,16 +1,17 @@
 // SHOWDECK — obs-websocket v5 client (Phase 3). Node only (node:crypto + ws).
 //
 // connectObs({host, port, password}) completes the v5 handshake and
-// resolves to { setScene(name), close() }. Protocol (OBS Studio 28+):
-//   server -> client   Hello       op 0  { rpcVersion, salt?, challenge? }
+// resolves to { setScene(name), getSceneList(), setSourceVisible(...), setSourceFilter(...), onDisconnect(fn), close() }.
+// Protocol (OBS Studio 28+):
+//   server -> client   Hello       op 0  { rpcVersion, authentication?: { salt, challenge } }
 //   client -> server   Identify    op 1  { rpcVersion, authentication?, eventSubscriptions }
 //   server -> client   Identified  op 2  { negotiatedRpcVersion }
 //   client -> server   Request     op 6  { requestType, requestId, requestData }
 //   server -> client   Response    op 7  { requestType, requestId, requestStatus:{result, code} }
-// requestStatus.code 0 means the request succeeded.
+// requestStatus.result === true && requestStatus.code === 100 means the request succeeded.
 //
-// Authentication — only when the Hello carries salt + challenge, the
-// standard obs-websocket v5 chain (v5AuthHash implements it exactly):
+// Authentication — only when the Hello carries authentication.salt + authentication.challenge,
+// the standard obs-websocket v5 chain (v5AuthHash implements it exactly):
 //   secret = base64( sha256( password + salt ) )     // salt: base64 str from Hello
 //   auth   = base64( sha256( secret + challenge ) )   // challenge: base64 str from Hello
 //
@@ -43,7 +44,7 @@ export function v5AuthHash(password, saltB64, challengeB64) {
 
 /**
  * The Identify frame (op 1) answering a Hello. When the Hello carries no
- * salt/challenge (no password set in OBS), no authentication key is sent.
+ * authentication.salt/challenge (no password set in OBS), no authentication key is sent.
  * Pure — deep-equal tested.
  * @param {object} helloD the Hello's `d`
  * @param {string} password
@@ -51,8 +52,11 @@ export function v5AuthHash(password, saltB64, challengeB64) {
  */
 export function buildIdentify(helloD, password) {
   const d = { rpcVersion: 1 };
-  if (helloD && typeof helloD.salt === 'string' && typeof helloD.challenge === 'string') {
-    d.authentication = v5AuthHash(String(password ?? ''), helloD.salt, helloD.challenge);
+  const auth = helloD && typeof helloD.authentication === 'object' && helloD.authentication !== null
+    ? helloD.authentication
+    : null;
+  if (auth && typeof auth.salt === 'string' && typeof auth.challenge === 'string') {
+    d.authentication = v5AuthHash(String(password ?? ''), auth.salt, auth.challenge);
   }
   d.eventSubscriptions = 0; // request-only client: subscribe to nothing
   return { op: 1, d };
@@ -117,10 +121,9 @@ export function buildSetSourceFilterEnabledRequest(sourceName, filterName, filte
  * Rejects (no retry, no silent fallback) on connect error, close, a
  * non-Hello first frame, wrong Identify response or a 10s handshake
  * timeout.
- * @param {{host?: string, port: number, password?: string}} opts
- * @returns {Promise<{setScene: (name: string) => Promise<object>, close: () => void}>}
+ * @param {{host?: string, port: number, password?: string, requestTimeoutMs?: number}} opts
  */
-export async function connectObs({ host = '127.0.0.1', port, password = '' } = {}) {
+export async function connectObs({ host = '127.0.0.1', port, password = '', requestTimeoutMs = REQUEST_TIMEOUT_MS } = {}) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`connectObs: invalid port: ${port}`);
   }
@@ -181,11 +184,13 @@ export async function connectObs({ host = '127.0.0.1', port, password = '' } = {
       if (!p) return;
       pending.delete(msg.d.requestId);
       clearTimeout(p.timer);
-      const code = msg.d.requestStatus ? Number(msg.d.requestStatus.code) : NaN;
-      if (code === 0) {
+      const status = msg.d.requestStatus;
+      const code = status ? Number(status.code) : NaN;
+      if (status && status.result === true && code === 100) {
         p.resolve(msg.d);
       } else {
-        p.reject(new Error(`obs: ${msg.d.requestType} failed (requestStatus.code ${code})`));
+        const comment = status && status.comment ? `: ${status.comment}` : '';
+        p.reject(new Error(`obs: ${msg.d.requestType} failed (requestStatus.code ${code}${comment})`));
       }
       return;
     }
@@ -215,9 +220,23 @@ export async function connectObs({ host = '127.0.0.1', port, password = '' } = {
 
   await identified; // rejects on error / close / timeout — loudly
 
+  /** Generic request helper over the connected obs-websocket v5 socket. */
+  function sendRawRequest(frame, label) {
+    if (dead) return Promise.reject(new Error(`obs: connection is down (${dead.message})`));
+    const requestId = frame.d.requestId;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(requestId);
+        reject(new Error(`obs: ${label} timed out after ${requestTimeoutMs}ms`));
+      }, requestTimeoutMs);
+      pending.set(requestId, { resolve, reject, timer });
+      ws.send(JSON.stringify(frame));
+    });
+  }
+
   /**
    * Switch the current program scene. Resolves with the op 7 response `d`
-   * on requestStatus.code 0, rejects otherwise (or on timeout/death).
+   * on requestStatus.result === true && requestStatus.code === 100, rejects otherwise.
    * @param {string} sceneName
    * @returns {Promise<object>}
    */
@@ -226,16 +245,10 @@ export async function connectObs({ host = '127.0.0.1', port, password = '' } = {
     if (typeof sceneName !== 'string' || sceneName === '') {
       return Promise.reject(new Error('obs: setScene() needs a non-empty scene name'));
     }
-    const requestId = 'req-' + nextReq++;
-    const frame = buildSetSceneRequest(sceneName, requestId);
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pending.delete(requestId);
-        reject(new Error(`obs: setScene("${sceneName}") timed out after ${REQUEST_TIMEOUT_MS}ms`));
-      }, REQUEST_TIMEOUT_MS);
-      pending.set(requestId, { resolve, reject, timer });
-      ws.send(JSON.stringify(frame));
-    });
+    return sendRawRequest(
+      buildSetSceneRequest(sceneName, 'req-' + nextReq++),
+      `setScene("${sceneName}")`
+    );
   }
 
   /**
@@ -243,53 +256,32 @@ export async function connectObs({ host = '127.0.0.1', port, password = '' } = {
    * @returns {Promise<{currentScene: string, scenes: string[]}>}
    */
   function getSceneList() {
-    if (dead) return Promise.reject(new Error(`obs: connection is down (${dead.message})`));
-    const requestId = 'req-' + nextReq++;
-    const frame = buildGetSceneListRequest(requestId);
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pending.delete(requestId);
-        reject(new Error(`obs: GetSceneList timed out after ${REQUEST_TIMEOUT_MS}ms`));
-      }, REQUEST_TIMEOUT_MS);
-      pending.set(requestId, {
-        resolve: (d) => {
-          const data = d && d.responseData ? d.responseData : {};
-          const rawScenes = Array.isArray(data.scenes) ? data.scenes : [];
-          // OBS returns scenes bottom-to-top; reverse so top scenes appear first.
-          const scenes = rawScenes
-            .map((s) => (s && typeof s.sceneName === 'string' ? s.sceneName : ''))
-            .filter(Boolean)
-            .reverse();
-          const currentScene = typeof data.currentProgramSceneName === 'string'
-            ? data.currentProgramSceneName
-            : '';
-          resolve({ currentScene, scenes });
-        },
-        reject,
-        timer,
-      });
-      ws.send(JSON.stringify(frame));
+    return sendRawRequest(
+      buildGetSceneListRequest('req-' + nextReq++),
+      'GetSceneList'
+    ).then((d) => {
+      const data = d && d.responseData ? d.responseData : {};
+      const rawScenes = Array.isArray(data.scenes) ? data.scenes : [];
+      // OBS returns scenes bottom-to-top; reverse so top scenes appear first.
+      const scenes = rawScenes
+        .map((s) => (s && typeof s.sceneName === 'string' ? s.sceneName : ''))
+        .filter(Boolean)
+        .reverse();
+      const currentScene = typeof data.currentProgramSceneName === 'string'
+        ? data.currentProgramSceneName
+        : '';
+      return { currentScene, scenes };
     });
   }
 
   /** Register a callback fired if the underlying socket drops. */
   function onDisconnect(fn) {
+    if (dead) {
+      if (typeof fn === 'function') queueMicrotask(fn);
+      return;
+    }
     ws.once('close', () => {
       if (typeof fn === 'function') fn();
-    });
-  }
-
-  /** Generic request helper over the connected obs-websocket v5 socket. */
-  function sendRawRequest(frame, label) {
-    if (dead) return Promise.reject(new Error(`obs: connection is down (${dead.message})`));
-    const requestId = frame.d.requestId;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pending.delete(requestId);
-        reject(new Error(`obs: ${label} timed out after ${REQUEST_TIMEOUT_MS}ms`));
-      }, REQUEST_TIMEOUT_MS);
-      pending.set(requestId, { resolve, reject, timer });
-      ws.send(JSON.stringify(frame));
     });
   }
 
@@ -347,6 +339,7 @@ export function makeObsManager({ onStatus } = {}) {
   let retryTimer = null;
   let backoffMs = BACKOFF_START_MS;
   let epoch = 0; // incremented on disconnect/reconnect to cancel stale attempts
+  const revertTimers = new Map(); // actionKey -> timerId
 
   function snapshot() {
     return {
@@ -368,6 +361,29 @@ export function makeObsManager({ onStatus } = {}) {
       clearTimeout(retryTimer);
       retryTimer = null;
     }
+  }
+
+  function clearReverts() {
+    for (const t of revertTimers.values()) clearTimeout(t);
+    revertTimers.clear();
+  }
+
+  function releaseClient() {
+    clearReverts();
+    if (!client) return;
+    client.close();
+    client = null;
+  }
+
+  function scheduleRevert(actionKey, targetClient, myEpoch, delayMs, fn) {
+    const prev = revertTimers.get(actionKey);
+    if (prev) clearTimeout(prev);
+    const t = setTimeout(() => {
+      revertTimers.delete(actionKey);
+      if (myEpoch !== epoch || client !== targetClient) return;
+      fn().catch(() => {});
+    }, delayMs);
+    revertTimers.set(actionKey, t);
   }
 
   function scheduleReconnect(myEpoch) {
@@ -394,27 +410,35 @@ export function makeObsManager({ onStatus } = {}) {
         return false;
       }
       client = c;
+      let dropped = false;
+      // Register disconnect listener BEFORE initial scene fetch so a drop
+      // during GetSceneList immediately transitions to retry (bridge39).
+      c.onDisconnect(() => {
+        if (myEpoch !== epoch || client !== c) return;
+        dropped = true;
+        clearReverts();
+        client = null;
+        lastError = 'OBS connection dropped — reconnecting...';
+        scheduleReconnect(myEpoch);
+      });
+
       state = 'connected';
       lastError = null;
       backoffMs = BACKOFF_START_MS;
       try {
         const list = await c.getSceneList();
+        if (myEpoch !== epoch || dropped || client !== c) return false;
         scenes = list.scenes;
         currentScene = list.currentScene;
       } catch {
+        if (myEpoch !== epoch || dropped || client !== c) return false;
         // Older/mock OBS servers might not support GetSceneList; stay connected
       }
       announce();
-      c.onDisconnect(() => {
-        if (myEpoch !== epoch) return;
-        client = null;
-        lastError = 'OBS connection dropped — reconnecting...';
-        scheduleReconnect(myEpoch);
-      });
       return true;
     } catch (err) {
       if (myEpoch !== epoch) return false;
-      client = null;
+      releaseClient();
       lastError = err && err.message ? err.message : String(err);
       scheduleReconnect(myEpoch);
       return false;
@@ -426,10 +450,7 @@ export function makeObsManager({ onStatus } = {}) {
     epoch += 1;
     const myEpoch = epoch;
     clearRetry();
-    if (client) {
-      try { client.close(); } catch { /* ignore */ }
-      client = null;
-    }
+    releaseClient();
     config = { host: host || '127.0.0.1', port: Number(port) || 4455, password: String(password || '') };
     backoffMs = BACKOFF_START_MS;
     lastError = null;
@@ -441,10 +462,7 @@ export function makeObsManager({ onStatus } = {}) {
   function disconnect() {
     epoch += 1;
     clearRetry();
-    if (client) {
-      try { client.close(); } catch { /* ignore */ }
-      client = null;
-    }
+    releaseClient();
     config = null;
     state = 'disconnected';
     scenes = [];
@@ -479,12 +497,18 @@ export function makeObsManager({ onStatus } = {}) {
     if (!client) throw new Error('OBS is not connected');
     const sc = sceneName || currentScene;
     if (!sc || !sourceName) throw new Error('OBS scene and source names are required');
-    const res = await client.setSourceVisible(sc, sourceName, enabled);
+    const targetClient = client;
+    const myEpoch = epoch;
+    const res = await targetClient.setSourceVisible(sc, sourceName, enabled);
     const dur = Number(durationSec);
     if (Number.isFinite(dur) && dur > 0) {
-      setTimeout(() => {
-        if (client) client.setSourceVisible(sc, sourceName, !enabled).catch(() => {});
-      }, Math.min(120, dur) * 1000);
+      scheduleRevert(
+        `source:${sc}:${sourceName}`,
+        targetClient,
+        myEpoch,
+        Math.min(120, dur) * 1000,
+        () => targetClient.setSourceVisible(sc, sourceName, !enabled)
+      );
     }
     return res;
   }
@@ -493,12 +517,18 @@ export function makeObsManager({ onStatus } = {}) {
   async function setSourceFilter(sourceName, filterName, enabled, durationSec = 0) {
     if (!client) throw new Error('OBS is not connected');
     if (!sourceName || !filterName) throw new Error('OBS source and filter names are required');
-    const res = await client.setSourceFilter(sourceName, filterName, enabled);
+    const targetClient = client;
+    const myEpoch = epoch;
+    const res = await targetClient.setSourceFilter(sourceName, filterName, enabled);
     const dur = Number(durationSec);
     if (Number.isFinite(dur) && dur > 0) {
-      setTimeout(() => {
-        if (client) client.setSourceFilter(sourceName, filterName, !enabled).catch(() => {});
-      }, Math.min(120, dur) * 1000);
+      scheduleRevert(
+        `filter:${sourceName}:${filterName}`,
+        targetClient,
+        myEpoch,
+        Math.min(120, dur) * 1000,
+        () => targetClient.setSourceFilter(sourceName, filterName, !enabled)
+      );
     }
     return res;
   }

@@ -12,6 +12,7 @@ import {
   pickWheelSlice,
   timerBumpForEvent,
 } from '../core/engage-core.js';
+import { mergeBattleState } from '../core/highlights-core.js';
 import { buildBackupPayload, parseBackupPayload } from '../core/backup-core.js';
 import * as brandStore from '../store/brand.js';
 import { startBridge, onEvent, sendAction, status as bridgeStatus } from './ws.js';
@@ -283,35 +284,40 @@ function runAction(a, ev) {
         ...(a.mediaUrl ? { mediaUrl: a.mediaUrl, mediaType: a.mediaType || 'image' } : {}),
       };
       showLocalAlert(payload);
-      sendAction(payload);
-      addActionLog('alert "' + payload.text + '"' + (a.mediaUrl ? ' + media' : '') + ' (sent to OBS)' + via);
+      const forwarded = sendAction(payload);
+      addActionLog(
+        'alert "' + payload.text + '"' +
+        (a.mediaUrl ? ' + media' : '') +
+        (forwarded ? ' (sent to OBS)' : ' (local only — bridge offline)') +
+        via
+      );
       break;
     }
     case 'obs': {
-      sendAction({ do: 'obs', scene: a.scene });
-      addActionLog('obs scene → ' + (a.scene || '?') + via);
+      const ok = sendAction({ do: 'obs', scene: a.scene });
+      addActionLog('obs scene → ' + (a.scene || '?') + (ok ? '' : ' (dropped — bridge offline)') + via);
       break;
     }
     case 'obs-source': {
-      sendAction({
+      const ok = sendAction({
         do: 'obs-source',
         scene: a.scene || state.obs.currentScene || '',
         source: a.source || '',
         enabled: a.enabled !== false,
         seconds: Number(a.seconds) || 0,
       });
-      addActionLog('obs source "' + (a.source || '?') + '"' + (a.seconds ? ` for ${a.seconds}s` : '') + via);
+      addActionLog('obs source "' + (a.source || '?') + '"' + (a.seconds ? ` for ${a.seconds}s` : '') + (ok ? '' : ' (dropped — bridge offline)') + via);
       break;
     }
     case 'obs-filter': {
-      sendAction({
+      const ok = sendAction({
         do: 'obs-filter',
         source: a.source || '',
         filter: a.filter || '',
         enabled: a.enabled !== false,
         seconds: Number(a.seconds) || 0,
       });
-      addActionLog('obs filter "' + (a.filter || '?') + '" on ' + (a.source || '?') + via);
+      addActionLog('obs filter "' + (a.filter || '?') + '" on ' + (a.source || '?') + (ok ? '' : ' (dropped — bridge offline)') + via);
       break;
     }
     case 'wheel': {
@@ -331,27 +337,6 @@ function runAction(a, ev) {
     default:
       addActionLog('unknown action ' + JSON.stringify(a) + via);
   }
-}
-
-function mergeBattleState(prev, ev) {
-  const prevList = (prev && Array.isArray(prev.competitors)) ? prev.competitors : [];
-  const incoming = Array.isArray(ev.competitors) ? ev.competitors : [];
-  const competitors = incoming.length > 0
-    ? incoming.map((c, idx) => {
-        const m = prevList.find((p) => p.id && p.id === c.id) || prevList[idx];
-        return {
-          id: String(c.id || idx),
-          name: c.name || (m && m.name) || `Host ${idx + 1}`,
-          score: Math.max(0, Math.floor(Number(c.score) || 0)),
-        };
-      })
-    : prevList.map((p) => ({ ...p }));
-  return {
-    active: Boolean(ev.active),
-    status: ev.status || (ev.active ? 'update' : 'end'),
-    competitors,
-    updatedAt: Number(ev.ts) || Date.now(),
-  };
 }
 
 function handleEvent(ev) {
@@ -983,7 +968,7 @@ export function resetCounters({ clearFeed = false } = {}) {
 
 // -- 1-Click Settings Backup & Restore --------------------------------------
 
-export function exportSettingsBackup() {
+export async function exportSettingsBackup() {
   let theme = 'slate';
   let monitorPrefs = null;
   try {
@@ -1015,7 +1000,21 @@ export function exportSettingsBackup() {
   const json = JSON.stringify(payload, null, 2) + '\n';
 
   if (window.__showdeckNative && typeof window.__showdeckNative.saveTextFile === 'function') {
-    window.__showdeckNative.saveTextFile(filename, json);
+    const nativeRes = await window.__showdeckNative.saveTextFile(filename, json);
+    if (nativeRes && typeof nativeRes === 'object') {
+      if (nativeRes.ok) {
+        const savedName = nativeRes.filename || filename;
+        addActionLog('exported settings backup: ' + savedName);
+        return { ok: true, filename: savedName, payload };
+      }
+      return {
+        ok: false,
+        cancelled: Boolean(nativeRes.cancelled),
+        error: nativeRes.cancelled ? 'Backup save cancelled.' : (nativeRes.error || 'Could not save backup file.'),
+        filename,
+        payload,
+      };
+    }
   } else {
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1028,7 +1027,7 @@ export function exportSettingsBackup() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   addActionLog('exported settings backup: ' + filename);
-  return { filename, payload };
+  return { ok: true, filename, payload };
 }
 
 export async function importSettingsBackup(rawText) {
@@ -1036,29 +1035,66 @@ export async function importSettingsBackup(rawText) {
   if (!parsed.ok) return parsed;
 
   const { statePatch, rules, loyaltyConfig, ui } = parsed.backup;
+  const summary = { ...parsed.summary };
+  const isHttp = location.protocol === 'http:' || location.protocol === 'https:';
+  const failures = [];
+  let appliedAny = false;
 
   if (statePatch && Object.keys(statePatch).length > 0) {
-    if (statePatch.brand) {
-      brandStore.save(statePatch.brand, { sync: false });
-      busEmit('brand:changed', brandStore.get());
+    let stateSynced = true;
+    if (isHttp) {
+      try {
+        const res = await fetch('/state', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify(statePatch),
+        });
+        if (!res.ok) {
+          stateSynced = false;
+          failures.push(`studio state (HTTP ${res.status})`);
+        }
+      } catch (err) {
+        stateSynced = false;
+        failures.push(`studio state (${err && err.message ? err.message : 'network error'})`);
+      }
     }
-    applyBridgeState(statePatch);
-    if (location.protocol === 'http:' || location.protocol === 'https:') {
-      await fetch('/state', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-        body: JSON.stringify(statePatch),
-      }).catch(() => {});
+    if (stateSynced) {
+      if (statePatch.brand) {
+        brandStore.save(statePatch.brand, { sync: false });
+        busEmit('brand:changed', brandStore.get());
+      }
+      applyBridgeState(statePatch);
+      appliedAny = true;
+    } else {
+      summary.hasBrand = false;
+      summary.hasGoals = false;
+      summary.hasModeration = false;
+      summary.hasHighlights = false;
+      summary.hasWheel = false;
+      summary.hasTimer = false;
+      summary.hasTts = false;
     }
   }
 
   if (Array.isArray(rules)) {
     state.rules = rules.map(sanitizeRule);
     writeRulesLocal(state.rules);
+    appliedAny = true;
   }
 
-  if (loyaltyConfig && (location.protocol === 'http:' || location.protocol === 'https:')) {
-    await updateLoyaltyConfig(loyaltyConfig).catch(() => {});
+  if (loyaltyConfig) {
+    if (isHttp) {
+      try {
+        await updateLoyaltyConfig(loyaltyConfig);
+        appliedAny = true;
+      } catch (err) {
+        summary.hasLoyalty = false;
+        failures.push(`loyalty config (${err && err.message ? err.message : 'request failed'})`);
+      }
+    } else {
+      summary.hasLoyalty = false;
+      failures.push('loyalty config (bridge offline)');
+    }
   }
 
   if (ui && ui.theme) {
@@ -1077,9 +1113,18 @@ export async function importSettingsBackup(rawText) {
     } catch { /* ignore */ }
   }
 
-  addActionLog('restored settings backup' + (parsed.summary.rulesCount ? ` (${parsed.summary.rulesCount} rules)` : ''));
   busEmit('session:updated', { kind: 'state' });
-  return { ok: true, summary: parsed.summary };
+
+  if (failures.length > 0) {
+    const msg = appliedAny
+      ? `Partially restored — failed to sync ${failures.join(' & ')}.`
+      : `Could not sync restored settings: ${failures.join(' & ')}.`;
+    addActionLog('backup restore warning: ' + msg);
+    return { ok: false, partial: appliedAny, error: msg, failures, summary };
+  }
+
+  addActionLog('restored settings backup' + (summary.rulesCount ? ` (${summary.rulesCount} rules)` : ''));
+  return { ok: true, summary };
 }
 
 // -- Bridge control APIs ----------------------------------------------------
