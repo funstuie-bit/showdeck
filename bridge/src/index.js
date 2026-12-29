@@ -35,12 +35,15 @@ export function defaultPackagedDataDir(platform = process.platform, env = proces
   return join(env.XDG_DATA_HOME || join(home, '.local', 'share'), 'showdeck');
 }
 
-function openBrowser(url) {
+export function openBrowser(url) {
   const mac = process.platform === 'darwin';
   const win = process.platform === 'win32';
   const argv = mac ? ['open', url] : win ? ['cmd', '/c', 'start', '', url] : ['xdg-open', url];
   try {
     const child = spawn(argv[0], argv.slice(1), { detached: true, stdio: 'ignore' });
+    child.on('error', (e) => {
+      console.warn(`[ui] could not open a browser (${e && e.message ? e.message : e})`);
+    });
     child.unref();
     console.log(`[ui] opening ${url} in your browser (--no-open disables this)`);
   } catch (e) {
@@ -66,13 +69,14 @@ function parseArgs(argv) {
       case '--ui-dir':    args.uiDir = argv[++i]; break;
       case '--data-dir':  args.dataDir = argv[++i]; break;
       case '--no-open':   args.noOpen = true; break;
-      case '--version':   console.log(`SHOWDECK bridge ${APP_VERSION}`); process.exit(0); break;
+      case '--version':   console.log(`SHOWDECK bridge ${APP_VERSION}`); process.exit(0);
       case '--help':
-        console.log('usage: bridge [--mock] [--mock-rate n] [--handle h] [--key k] [--port n] [--obs host:port] [--obs-pass pw] [--no-open]');
-        console.log('settings may also live in showdeck.conf next to the bridge;');
+        console.log('usage: bridge [--mock] [--mock-rate n] [--handle h] [--key k] [--twitch ch] [--kick ch] [--youtube ch]');
+        console.log('              [--port n] [--obs host:port] [--obs-pass pw] [--ui-dir dir] [--data-dir dir] [--no-open] [--version] [--help]');
+        console.log('settings may also live in showdeck.conf inside the resolved data directory');
+        console.log('(--data-dir / SHOWDECK_DATA_DIR, packaged app data dir, or repo root);');
         console.log('command-line flags always win over the file.');
         process.exit(0);
-        break;
       default:            console.warn(`unknown arg: ${flag}`); break;
     }
   }
@@ -84,7 +88,7 @@ function fail(msg) {
   process.exit(1);
 }
 
-function readConf(dir) {
+export function readConf(dir) {
   const file = join(dir, 'showdeck.conf');
   if (!existsSync(file)) return {};
   const out = {};
@@ -108,6 +112,11 @@ function readConf(dir) {
         case 'youtube': out.youtube = val || undefined; break;
         case 'obs': out.obs = val || undefined; break;
         case 'obs-pass': out.obsPass = val || undefined; break;
+        case 'mode': {
+          const m = val.toLowerCase();
+          if (m === 'idle' || m === 'mock' || m === 'tiktok') out.mode = m;
+          break;
+        }
         case 'mock': out.mock = /^(true|1|yes)$/i.test(val); break;
         case 'no-open': out.noOpen = /^(true|1|yes)$/i.test(val); break;
         case 'port': { const p = Number(val); if (Number.isInteger(p)) out.port = p; break; }
@@ -115,15 +124,27 @@ function readConf(dir) {
         default: console.warn(`[conf] unknown key "${key}" — skipped`); break;
       }
     }
-    out.loaded = file;
   } catch (e) {
     console.warn(`[conf] could not read ${file}: ${e && e.message ? e.message : e}`);
   }
   return out;
 }
 
-function writeConf(dir, settings) {
+export function resolveStartupMode(cli = {}, conf = {}) {
+  if (cli.mock) return 'mock';
+  if (cli.handle) return 'tiktok';
+  if (conf.mode === 'idle' || conf.mode === 'mock' || conf.mode === 'tiktok') {
+    if (conf.mode === 'tiktok' && !conf.handle) return 'idle';
+    return conf.mode;
+  }
+  if (conf.mock) return 'mock';
+  if (conf.handle) return 'tiktok';
+  return 'idle';
+}
+
+export function writeConf(dir, settings) {
   const file = join(dir, 'showdeck.conf');
+  const mode = settings.mode || (settings.mock ? 'mock' : (settings.handle ? 'tiktok' : 'idle'));
   const lines = [
     '# SHOWDECK local settings (saved from UI; gitignored — do not share)',
     settings.handle ? `handle=${settings.handle}` : '# handle=',
@@ -131,9 +152,11 @@ function writeConf(dir, settings) {
     settings.twitch ? `twitch=${settings.twitch}` : '# twitch=',
     settings.kick ? `kick=${settings.kick}` : '# kick=',
     settings.youtube ? `youtube=${settings.youtube}` : '# youtube=',
-    `mock=${settings.mock ? 'true' : 'false'}`,
-    `mock-rate=${settings.mockRate}`,
-    `port=${settings.port}`,
+    `mode=${mode}`,
+    `mock=${mode === 'mock' ? 'true' : 'false'}`,
+    `mock-rate=${settings.mockRate ?? DEFAULT_MOCK_RATE}`,
+    `port=${settings.port ?? DEFAULT_PORT}`,
+    settings.noOpen ? 'no-open=true' : '# no-open=false',
     settings.obs ? `obs=${settings.obs}` : '# obs=127.0.0.1:4455',
     settings.obsPass ? `obs-pass=${settings.obsPass}` : '# obs-pass=',
     '',
@@ -166,6 +189,22 @@ async function main() {
   mkdirSync(dataDir, { recursive: true });
 
   const conf = readConf(dataDir);
+
+  // Persisted settings stay strictly separated from runtime-only env/CLI/ephemeral credentials.
+  const savedConf = {
+    handle: conf.handle || '',
+    key: conf.key || '',
+    twitch: conf.twitch || '',
+    kick: conf.kick || '',
+    youtube: conf.youtube || '',
+    mode: conf.mode || (conf.mock ? 'mock' : (conf.handle ? 'tiktok' : 'idle')),
+    mock: Boolean(conf.mock),
+    mockRate: conf.mockRate ?? DEFAULT_MOCK_RATE,
+    port: conf.port ?? DEFAULT_PORT,
+    noOpen: Boolean(conf.noOpen),
+    obs: conf.obs || '',
+    obsPass: conf.obsPass || '',
+  };
 
   const args = {
     port: cli.port ?? conf.port ?? DEFAULT_PORT,
@@ -387,21 +426,10 @@ async function main() {
     };
   }
 
-  function saveCurrentConf() {
-    const obsSt = obsManager.status();
+  function saveCurrentConf(updates = {}) {
+    Object.assign(savedConf, updates);
     try {
-      writeConf(dataDir, {
-        handle: currentHandle,
-        key: currentKey,
-        twitch: platformsState.twitch.channel,
-        kick: platformsState.kick.channel,
-        youtube: platformsState.youtube.channel,
-        mock: currentMode === 'mock',
-        mockRate: currentMockRate,
-        port: args.port,
-        obs: args.obs || (obsSt.state !== 'disconnected' ? `${obsSt.host}:${obsSt.port}` : ''),
-        obsPass: args.obsPass || '',
-      });
+      writeConf(dataDir, savedConf);
     } catch (e) {
       console.warn('[conf] could not save showdeck.conf:', e && e.message ? e.message : e);
     }
@@ -485,7 +513,7 @@ async function main() {
         youtubeConn = null;
       }
       platformsState[p] = { state: 'disconnected', channel: '', error: null };
-      if (saveConf) saveCurrentConf();
+      if (saveConf) saveCurrentConf({ [p]: '' });
       broadcastRef({ type: 'bridge-meta', meta: statusSnapshot(), ts: Date.now() });
       return { ok: true, status: statusSnapshot() };
     }
@@ -509,7 +537,7 @@ async function main() {
           },
         });
         console.log(`[twitch] joining #${clean}`);
-        if (saveConf) saveCurrentConf();
+        if (saveConf) saveCurrentConf({ twitch: clean });
         return { ok: true, status: statusSnapshot() };
       } catch (err) {
         const msg = err && err.message ? err.message : String(err);
@@ -534,7 +562,7 @@ async function main() {
         });
         platformsState.youtube.channel = youtubeConn.channel;
         console.log(`[youtube] connected to live chat: ${youtubeConn.channel}`);
-        if (saveConf) saveCurrentConf();
+        if (saveConf) saveCurrentConf({ youtube: youtubeConn.channel });
         return { ok: true, status: statusSnapshot() };
       } catch (err) {
         const msg = err && err.message ? err.message : String(err);
@@ -558,7 +586,7 @@ async function main() {
         },
       });
       console.log(`[kick] subscribed to ${clean} (chatroom ${kickConn.chatroomId})`);
-      if (saveConf) saveCurrentConf();
+      if (saveConf) saveCurrentConf({ kick: clean });
       return { ok: true, status: statusSnapshot() };
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
@@ -666,7 +694,18 @@ async function main() {
       console.log('[source] switched to idle');
     }
 
-    if (saveConf) saveCurrentConf();
+    if (saveConf) {
+      const updates = {
+        mode: currentMode,
+        mock: currentMode === 'mock',
+        mockRate: currentMockRate,
+      };
+      if (mode === 'tiktok') {
+        updates.handle = currentHandle;
+        if (typeof key === 'string') updates.key = currentKey;
+      }
+      saveCurrentConf(updates);
+    }
 
     return { ok: true, status: statusSnapshot() };
   }
@@ -727,7 +766,7 @@ async function main() {
       args.obs = `${host}:${port}`;
       args.obsPass = password;
       const res = await obsManager.connect({ host, port, password });
-      if (b.saveConf) saveCurrentConf();
+      if (b.saveConf) saveCurrentConf({ obs: `${host}:${port}`, obsPass: password });
       return { ok: res.ok, obs: res.status };
     },
     onAction(action) {
@@ -845,9 +884,10 @@ async function main() {
 
   // Boot initial event source. A failed live connect does NOT exit the bridge —
   // the UI still opens so the creator can inspect the error or start Mock Mode.
-  if (args.mock) {
+  const startupMode = resolveStartupMode(cli, conf);
+  if (startupMode === 'mock') {
     await switchSource({ mode: 'mock', mockRate: args.mockRate });
-  } else if (args.handle) {
+  } else if (startupMode === 'tiktok' && args.handle) {
     await switchSource({ mode: 'tiktok', handle: args.handle, key: args.key });
   } else {
     console.log('[source] idle — pick Mock Mode or enter a TikTok handle right in the app');
