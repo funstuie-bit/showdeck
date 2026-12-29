@@ -62,15 +62,30 @@ static NSString * const kStatusURL  = @"http://127.0.0.1:7777/api/status";
     WKUserContentController *ucc = [[WKUserContentController alloc] init];
     [ucc addScriptMessageHandler:self name:@"showdeck"];
     NSString *bridgeJS =
-        @"window.__showdeckNative = {"
-        @"  macos: true,"
-        @"  setAlwaysOnTop: function(flag) {"
-        @"    try { window.webkit.messageHandlers.showdeck.postMessage({ action: 'setAlwaysOnTop', value: Boolean(flag) }); return true; } catch (e) { return false; }"
-        @"  },"
-        @"  saveTextFile: function(filename, content) {"
-        @"    try { window.webkit.messageHandlers.showdeck.postMessage({ action: 'saveTextFile', filename: String(filename || 'showdeck-backup.json'), content: String(content || '') }); return true; } catch (e) { return false; }"
-        @"  }"
-        @"};";
+        @"(function(){"
+        @"  var seq = 0, pending = {};"
+        @"  window.__showdeckResolveSave = function(id, res) {"
+        @"    var fn = pending[id]; if (!fn) return; delete pending[id]; fn(res);"
+        @"  };"
+        @"  window.__showdeckNative = {"
+        @"    macos: true,"
+        @"    setAlwaysOnTop: function(flag) {"
+        @"      try { window.webkit.messageHandlers.showdeck.postMessage({ action: 'setAlwaysOnTop', value: Boolean(flag) }); return true; } catch (e) { return false; }"
+        @"    },"
+        @"    saveTextFile: function(filename, content) {"
+        @"      return new Promise(function(resolve) {"
+        @"        var id = ++seq;"
+        @"        pending[id] = resolve;"
+        @"        try {"
+        @"          window.webkit.messageHandlers.showdeck.postMessage({ action: 'saveTextFile', requestId: id, filename: String(filename || 'showdeck-backup.json'), content: String(content || '') });"
+        @"        } catch (e) {"
+        @"          delete pending[id];"
+        @"          resolve({ ok: false, error: String(e && e.message ? e.message : e) });"
+        @"        }"
+        @"      });"
+        @"    }"
+        @"  };"
+        @"})();";
     WKUserScript *script = [[WKUserScript alloc] initWithSource:bridgeJS
                                                   injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                                forMainFrameOnly:YES];
@@ -507,13 +522,28 @@ completionHandler:(void (^)(void))completionHandler {
     if ([action isEqualToString:@"saveTextFile"]) {
         NSString *filename = [payload[@"filename"] isKindOfClass:[NSString class]] ? payload[@"filename"] : @"showdeck-backup.json";
         NSString *content = [payload[@"content"] isKindOfClass:[NSString class]] ? payload[@"content"] : @"";
-        NSWindow *win = message.webView.window ?: self.mainWindow;
+        NSNumber *reqId = [payload[@"requestId"] isKindOfClass:[NSNumber class]] ? payload[@"requestId"] : @0;
+        WKWebView *targetWeb = message.webView;
+        NSWindow *win = targetWeb.window ?: self.mainWindow;
         NSSavePanel *panel = [NSSavePanel savePanel];
         panel.nameFieldStringValue = filename;
         [panel beginSheetModalForWindow:win completionHandler:^(NSModalResponse result) {
-            if (result == NSModalResponseOK && panel.URL) {
-                [content writeToURL:panel.URL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            NSDictionary *reply;
+            if (result != NSModalResponseOK || !panel.URL) {
+                reply = @{ @"ok": @NO, @"cancelled": @YES };
+            } else {
+                NSError *writeErr = nil;
+                BOOL wrote = [content writeToURL:panel.URL atomically:YES encoding:NSUTF8StringEncoding error:&writeErr];
+                if (wrote) {
+                    reply = @{ @"ok": @YES, @"filename": panel.URL.lastPathComponent ?: filename };
+                } else {
+                    reply = @{ @"ok": @NO, @"error": writeErr.localizedDescription ?: @"Could not write file" };
+                }
             }
+            NSData *jsonData = [NSJSONSerialization dataWithJSONObject:reply options:0 error:nil];
+            NSString *jsonStr = jsonData ? [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding] : @"{\"ok\":false}";
+            NSString *js = [NSString stringWithFormat:@"window.__showdeckResolveSave && window.__showdeckResolveSave(%@, %@);", reqId, jsonStr];
+            [targetWeb evaluateJavaScript:js completionHandler:nil];
         }];
         return;
     }

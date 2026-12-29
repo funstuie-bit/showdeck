@@ -110,7 +110,6 @@ registerTool('thumb', {
 
     const keyControls = document.createElement('div');
 
-    // Also add quick "+ Title text" button in left column
     const txtSec = document.createElement('div');
     txtSec.className = 'ed-section-label ed-gap-top';
     txtSec.textContent = 'TITLE & SHAPES';

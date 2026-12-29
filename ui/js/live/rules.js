@@ -1,22 +1,19 @@
 // SHOWDECK — rule engine (gift-trigger actions, local), Phase 3.
 //
-// Pure module: no DOM, no localStorage, no fetch — importable from node
-// tests (bridge/tests/rules.test.js) and from the browser alike. The UI
-// layer (tools/live.js) owns persistence; the bridge never imports this.
+// Pure module (no DOM, storage, or network) tested in bridge/tests/rules.test.js;
+// live/session.js owns rule persistence and execution.
 //
 // Rule shape (newRule() for defaults):
 //   { id, enabled, when: {type, name?, gte?, command?}, then: [action...],
 //     cooldown: <seconds>, lastFired: <ms epoch> }
-// Event schema is the bridge's internal one:
-//   { type, user, gift, diamonds, count, text, ts }
-//   type one of gift like follow share subscribe comment system.
+// Events follow the bridge schema (e.g. gift, like, follow, share, subscribe, comment, system).
 // Action shapes (the `do` discriminates):
 //   sound: { do:'sound', id:'chime', gain?:1 }
 //   tts:   { do:'tts', text:'thanks {user}!', rate?:1.1, voiceName?:'' }
 //   alert: { do:'alert', text:'{user} sent {gift}!', seconds?:3 }
 //   obs:   { do:'obs', scene:'Wheel Spin' }
-//   goal:  { do:'goal', ... }   (executor logs only, for now)
-//   keys:  { do:'keys', text }  (executor logs: keys disabled in this build)
+//   goal:  { do:'goal', amount?:100 }  (bumps diamond counter in session.js)
+//   keys:  { do:'keys', text }         (executor logs: keys disabled in this build)
 // {user} / {gift} tokens inside .text / .scene are substituted on fire.
 
 let seq = 0;

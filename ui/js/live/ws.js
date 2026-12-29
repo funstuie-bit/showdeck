@@ -46,8 +46,12 @@ function setStatus(state) {
   emit('bridge-status', lastStatus);
 }
 
+function shouldStayConnected() {
+  return started || listeners > 0;
+}
+
 function scheduleRetry() {
-  if (listeners <= 0) return;
+  if (!shouldStayConnected()) return;
   clearTimeout(retryTimer);
   const wait = backoffMs;
   backoffMs = Math.min(backoffMs * 2, BACKOFF_CAP_MS);
@@ -66,7 +70,7 @@ function connect() {
   try {
     ws = new WebSocket(liveUrl() + '?brand=on-change' + (displayOnly ? '&loyalty=off' : ''));
   } catch {
-    setStatus(listeners > 0 ? 'retrying' : 'offline');
+    setStatus(shouldStayConnected() ? 'retrying' : 'offline');
     scheduleRetry();
     return;
   }
@@ -152,7 +156,7 @@ function connect() {
   ws.onclose = () => {
     if (socket !== ws) return;
     socket = null;
-    setStatus(listeners > 0 ? 'retrying' : 'offline');
+    setStatus(shouldStayConnected() ? 'retrying' : 'offline');
     scheduleRetry();
   };
 }
