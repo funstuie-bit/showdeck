@@ -12,7 +12,9 @@ import {
   pickWheelSlice,
   timerBumpForEvent,
 } from '../core/engage-core.js';
+import { mergeBattleState } from '../core/highlights-core.js';
 import { buildBackupPayload, parseBackupPayload } from '../core/backup-core.js';
+import { DEFAULT_WHEEL_SLICES, makeSharedDefaults, sanitizeWheelSlices } from '../core/state-defaults.js';
 import * as brandStore from '../store/brand.js';
 import { startBridge, onEvent, sendAction, status as bridgeStatus } from './ws.js';
 import { newRule, match, apply, applyRules } from './rules.js';
@@ -27,15 +29,6 @@ const GAME_IDS = ['none', 'likerace', 'giftdrop', 'wheel', 'timer'];
 const FEED_LIMIT = 100;
 const ACTION_LOG_LIMIT = 50;
 
-const DEFAULT_WHEEL_SLICES = [
-  { label: 'Hydrate', weight: 2, color: '#38bdf8' },
-  { label: '10 Pushups', weight: 1, color: '#e63946' },
-  { label: 'Song Pick', weight: 2, color: '#3dd68c' },
-  { label: 'Shoutout', weight: 3, color: '#f5b942' },
-  { label: 'Voice FX 2m', weight: 1, color: '#a855f7' },
-  { label: 'Bonus Spin!', weight: 1, color: '#ec4899' },
-];
-
 let booted = false;
 let sounds = null;
 let tts = null;
@@ -43,6 +36,8 @@ let alertTimer = null;
 let featuredHideTimer = null;
 let pollInst = null;
 let giveawayInst = null;
+let receivedWsHydrate = false;
+let receivedLiveEvent = false;
 
 const state = {
   stats: { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0, viewers: 0, peakViewers: 0 },
@@ -61,31 +56,8 @@ const state = {
   actionLog: [],
   rules: [],
   media: [], // [{ id, filename, kind, url }]
-  moderation: {
-    blockedUsers: [],
-    blockedWords: [],
-    blockLinks: false,
-    featuredAutoHideSec: 12,
-  },
-  highlights: {
-    enabled: true,
-    questions: true,
-    keywords: [],
-    bigGiftDiamonds: 100,
-  },
-  poll: { active: false, question: '', options: [], total: 0 },
-  giveaway: { active: false, keyword: '!enter', gifterWeight: 2, entrantsCount: 0, entrants: [], winner: null },
+  ...makeSharedDefaults(),
   wheel: { slices: DEFAULT_WHEEL_SLICES.map((s) => ({ ...s })), lastSpin: null },
-  timer: {
-    running: false,
-    remainingSec: 1800,
-    endsAt: null,
-    label: 'SUBATHON TIMER',
-    secPerFollow: 30,
-    secPerSub: 300,
-    secPerDiamond: 1,
-    lastBump: null,
-  },
   tts: {
     enabled: true,
     voiceName: '',
@@ -140,7 +112,7 @@ function sanitizeGames(raw) {
   };
 }
 
-function readGamesLocal() {
+export function readGamesLocal() {
   try {
     return sanitizeGames(JSON.parse(localStorage.getItem(GAMES_KEY) || 'null'));
   } catch {
@@ -180,13 +152,23 @@ function writeRulesLocal(rules) {
   try { localStorage.setItem(RULES_KEY, JSON.stringify(rules)); } catch { /* ignore */ }
 }
 
-function postState(partial) {
-  if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
-  fetch('/state', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-    body: JSON.stringify(partial),
-  }).catch(() => {});
+async function postState(partial) {
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') {
+    return { ok: true, localOnly: true };
+  }
+  try {
+    const res = await fetch('/state', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      body: JSON.stringify(partial),
+    });
+    if (res.status !== 204 && !res.ok) {
+      return { ok: false, error: 'HTTP ' + res.status };
+    }
+    return { ok: true, localOnly: false };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || 'network error' };
+  }
 }
 
 function isObsRoute() {
@@ -283,35 +265,40 @@ function runAction(a, ev) {
         ...(a.mediaUrl ? { mediaUrl: a.mediaUrl, mediaType: a.mediaType || 'image' } : {}),
       };
       showLocalAlert(payload);
-      sendAction(payload);
-      addActionLog('alert "' + payload.text + '"' + (a.mediaUrl ? ' + media' : '') + ' (sent to OBS)' + via);
+      const forwarded = sendAction(payload);
+      addActionLog(
+        'alert "' + payload.text + '"' +
+        (a.mediaUrl ? ' + media' : '') +
+        (forwarded ? ' (sent to OBS)' : ' (local only — bridge offline)') +
+        via
+      );
       break;
     }
     case 'obs': {
-      sendAction({ do: 'obs', scene: a.scene });
-      addActionLog('obs scene → ' + (a.scene || '?') + via);
+      const ok = sendAction({ do: 'obs', scene: a.scene });
+      addActionLog('obs scene → ' + (a.scene || '?') + (ok ? '' : ' (dropped — bridge offline)') + via);
       break;
     }
     case 'obs-source': {
-      sendAction({
+      const ok = sendAction({
         do: 'obs-source',
         scene: a.scene || state.obs.currentScene || '',
         source: a.source || '',
         enabled: a.enabled !== false,
         seconds: Number(a.seconds) || 0,
       });
-      addActionLog('obs source "' + (a.source || '?') + '"' + (a.seconds ? ` for ${a.seconds}s` : '') + via);
+      addActionLog('obs source "' + (a.source || '?') + '"' + (a.seconds ? ` for ${a.seconds}s` : '') + (ok ? '' : ' (dropped — bridge offline)') + via);
       break;
     }
     case 'obs-filter': {
-      sendAction({
+      const ok = sendAction({
         do: 'obs-filter',
         source: a.source || '',
         filter: a.filter || '',
         enabled: a.enabled !== false,
         seconds: Number(a.seconds) || 0,
       });
-      addActionLog('obs filter "' + (a.filter || '?') + '" on ' + (a.source || '?') + via);
+      addActionLog('obs filter "' + (a.filter || '?') + '" on ' + (a.source || '?') + (ok ? '' : ' (dropped — bridge offline)') + via);
       break;
     }
     case 'wheel': {
@@ -331,27 +318,6 @@ function runAction(a, ev) {
     default:
       addActionLog('unknown action ' + JSON.stringify(a) + via);
   }
-}
-
-function mergeBattleState(prev, ev) {
-  const prevList = (prev && Array.isArray(prev.competitors)) ? prev.competitors : [];
-  const incoming = Array.isArray(ev.competitors) ? ev.competitors : [];
-  const competitors = incoming.length > 0
-    ? incoming.map((c, idx) => {
-        const m = prevList.find((p) => p.id && p.id === c.id) || prevList[idx];
-        return {
-          id: String(c.id || idx),
-          name: c.name || (m && m.name) || `Host ${idx + 1}`,
-          score: Math.max(0, Math.floor(Number(c.score) || 0)),
-        };
-      })
-    : prevList.map((p) => ({ ...p }));
-  return {
-    active: Boolean(ev.active),
-    status: ev.status || (ev.active ? 'update' : 'end'),
-    competitors,
-    updatedAt: Number(ev.ts) || Date.now(),
-  };
 }
 
 function handleEvent(ev) {
@@ -394,10 +360,9 @@ function handleEvent(ev) {
     case 'comment':
       state.stats.comments += 1;
       break;
-    default:
-      break;
   }
 
+  receivedLiveEvent = true;
   state.feed.unshift(enriched);
   if (state.feed.length > FEED_LIMIT) state.feed.length = FEED_LIMIT;
 
@@ -473,16 +438,111 @@ function applyBridgeState(remote) {
     state.games = sanitizeGames(remote.games);
     writeGamesLocal(state.games);
   }
-  if (remote.moderation) state.moderation = { ...state.moderation, ...remote.moderation };
+  if (remote.moderation) {
+    state.moderation = { ...state.moderation, ...remote.moderation };
+    reapplyFeedModeration();
+  }
   if (remote.highlights) state.highlights = { ...state.highlights, ...remote.highlights };
-  if (remote.poll) state.poll = remote.poll;
-  if (remote.giveaway) state.giveaway = remote.giveaway;
+  if (remote.poll) {
+    state.poll = remote.poll;
+    if (!isObsRoute()) {
+      if (remote.poll.active && !pollInst && Array.isArray(remote.poll.options) && remote.poll.options.length >= 2) {
+        pollInst = makePoll({
+          question: remote.poll.question,
+          options: remote.poll.options.map((o) => o.label),
+          initialCounts: remote.poll.options.map((o) => Number(o.votes) || 0),
+        });
+      } else if (!remote.poll.active) {
+        pollInst = null;
+      }
+    }
+  }
+  if (remote.giveaway) {
+    state.giveaway = remote.giveaway;
+    if (!isObsRoute()) {
+      const g = remote.giveaway;
+      const previewList = Array.isArray(g.entrants) ? g.entrants : [];
+      const count = Math.max(0, Number(g.entrantsCount) || 0);
+      if (g.active && !giveawayInst) {
+        if (count <= previewList.length) {
+          giveawayInst = makeGiveaway({
+            keyword: g.keyword,
+            gifterWeight: g.gifterWeight,
+            initialEntrants: previewList,
+            initialWinner: g.winner || null,
+            active: true,
+          });
+        } else {
+          // Entrant list exceeded the 50-name preview and cannot be rebuilt authoritatively after reload.
+          state.giveaway = { ...g, active: false };
+          postState({ giveaway: state.giveaway });
+          addActionLog('giveaway closed after reload (more than 50 entrants could not be restored)');
+        }
+      } else if (!g.active && !giveawayInst && count > 0 && count <= previewList.length) {
+        giveawayInst = makeGiveaway({
+          keyword: g.keyword,
+          gifterWeight: g.gifterWeight,
+          initialEntrants: previewList,
+          initialWinner: g.winner || null,
+          active: false,
+        });
+      } else if (!g.active && count === 0) {
+        giveawayInst = null;
+      }
+    }
+  }
   if (remote.wheel) state.wheel = remote.wheel;
   if (remote.timer) state.timer = { ...state.timer, ...remote.timer };
   if (remote.tts) state.tts = { ...state.tts, ...remote.tts };
   if ('featured' in remote) state.featured = remote.featured || null;
   if ('producerCue' in remote) state.producerCue = remote.producerCue || null;
   busEmit('session:updated', { kind: 'state' });
+}
+
+function hydrateFeedEvent(ev) {
+  if (!ev || typeof ev !== 'object') return ev;
+  const copy = { ...ev };
+  delete copy._blocked;
+  const mod = checkModeration(copy, state.moderation);
+  return mod.allowed ? copy : { ...copy, _blocked: mod.reason };
+}
+
+function reapplyFeedModeration() {
+  if (!state.feed.length) return;
+  state.feed = state.feed.map(hydrateFeedEvent);
+}
+
+function applySessionSnapshot(sess, { replaceFeed = false } = {}) {
+  if (!sess || typeof sess !== 'object') return;
+  if (sess.stats) state.stats = { ...state.stats, ...sess.stats };
+  if ('startedAt' in sess) state.startedAt = sess.startedAt;
+  if ('battle' in sess) state.battle = sess.battle;
+  if (sess.topGifter) state.topGifter = { ...sess.topGifter };
+  if ('latestFollower' in sess) state.latestFollower = sess.latestFollower;
+
+  state.giftTotals.clear();
+  if (sess.giftTotals && typeof sess.giftTotals === 'object') {
+    for (const [u, tot] of Object.entries(sess.giftTotals)) {
+      const n = Number(tot) || 0;
+      if (n > 0) state.giftTotals.set(u, n);
+    }
+  } else {
+    if (Array.isArray(sess.recentEvents)) {
+      for (const ev of sess.recentEvents) {
+        if (ev && ev.type === 'gift') {
+          const u = ev.user || 'unknown';
+          state.giftTotals.set(u, (state.giftTotals.get(u) || 0) + (Number(ev.diamonds) || 0));
+        }
+      }
+    }
+    if (state.topGifter.user && state.topGifter.total > (state.giftTotals.get(state.topGifter.user) || 0)) {
+      state.giftTotals.set(state.topGifter.user, state.topGifter.total);
+    }
+  }
+
+  if (Array.isArray(sess.recentEvents) && (replaceFeed || state.feed.length === 0)) {
+    state.feed = sess.recentEvents.slice().reverse().slice(0, FEED_LIMIT).map(hydrateFeedEvent);
+  }
 }
 
 // -- public API -------------------------------------------------------------
@@ -528,27 +588,17 @@ export function initSession() {
     busEmit('session:updated', { kind: 'media' });
   });
   busOn('bridge-wheel-spin', (spin) => {
-    if (spin) {
-      state.wheel.lastSpin = spin;
-      busEmit('session:updated', { kind: 'wheel' });
-    }
+    state.wheel.lastSpin = spin;
+    busEmit('session:updated', { kind: 'wheel' });
   });
   busOn('loyalty-updated', (loyalty) => {
-    if (loyalty) {
-      state.loyalty = loyalty;
-      busEmit('session:updated', { kind: 'loyalty' });
-    }
+    state.loyalty = loyalty;
+    busEmit('session:updated', { kind: 'loyalty' });
   });
   busOn('session-hydrate', (sess) => {
     if (!sess || typeof sess !== 'object') return;
-    if (sess.stats) state.stats = { ...state.stats, ...sess.stats };
-    if ('startedAt' in sess) state.startedAt = sess.startedAt;
-    if ('battle' in sess) state.battle = sess.battle;
-    if (sess.topGifter) state.topGifter = { ...sess.topGifter };
-    if ('latestFollower' in sess) state.latestFollower = sess.latestFollower;
-    if (Array.isArray(sess.recentEvents)) {
-      state.feed = sess.recentEvents.slice().reverse().slice(0, FEED_LIMIT);
-    }
+    receivedWsHydrate = true;
+    applySessionSnapshot(sess, { replaceFeed: true });
     busEmit('session:updated', { kind: 'stats' });
   });
 
@@ -579,15 +629,8 @@ export async function refreshStatus() {
     if (Array.isArray(data.media)) state.media = data.media;
     if (data.loyalty) state.loyalty = data.loyalty;
     if (data.state) applyBridgeState(data.state);
-    if (data.liveSession) {
-      if (data.liveSession.stats) state.stats = { ...state.stats, ...data.liveSession.stats };
-      if ('startedAt' in data.liveSession) state.startedAt = data.liveSession.startedAt;
-      if ('battle' in data.liveSession) state.battle = data.liveSession.battle;
-      if (data.liveSession.topGifter) state.topGifter = { ...data.liveSession.topGifter };
-      if ('latestFollower' in data.liveSession) state.latestFollower = data.liveSession.latestFollower;
-      if (Array.isArray(data.liveSession.recentEvents) && state.feed.length === 0) {
-        state.feed = data.liveSession.recentEvents.slice().reverse().slice(0, FEED_LIMIT);
-      }
+    if (data.liveSession && !receivedWsHydrate && !receivedLiveEvent) {
+      applySessionSnapshot(data.liveSession, { replaceFeed: false });
     }
     if (Array.isArray(data.sounds)) await sounds.syncCustom(data.sounds);
     busEmit('session:updated', { kind: 'status' });
@@ -643,6 +686,7 @@ export function setGamesConfig(patch) {
 
 export function setModeration(patch) {
   state.moderation = { ...state.moderation, ...patch };
+  reapplyFeedModeration();
   postState({ moderation: state.moderation });
   busEmit('session:updated', { kind: 'moderation' });
   return state.moderation;
@@ -758,9 +802,11 @@ export function clearGiveaway() {
 // -- Spin Wheel -------------------------------------------------------------
 
 export function setWheelSlices(slices) {
-  state.wheel.slices = slices;
-  postState({ wheel: { slices } });
+  const clean = sanitizeWheelSlices(slices);
+  state.wheel.slices = clean;
+  postState({ wheel: { slices: clean } });
   busEmit('session:updated', { kind: 'wheel' });
+  return clean;
 }
 
 export function spinWheel(by = 'Host') {
@@ -917,34 +963,45 @@ export async function featureComment(user, text, platform = '') {
   const autoHide = Number(state.moderation.featuredAutoHideSec) || 0;
   if (autoHide > 0) {
     featuredHideTimer = setTimeout(() => {
-      clearFeatured().catch(() => {});
+      clearFeatured().catch((err) => {
+        addActionLog('auto-hide featured failed: ' + (err && err.message ? err.message : err));
+      });
     }, autoHide * 1000);
   }
 }
 
 export async function clearFeatured() {
-  clearTimeout(featuredHideTimer);
   const res = await fetch('/featured', { method: 'DELETE' });
   if (res.status !== 204 && !res.ok) throw new Error('HTTP ' + res.status);
+  clearTimeout(featuredHideTimer);
   state.featured = null;
   addActionLog('cleared featured comment from overlay');
   busEmit('session:updated', { kind: 'featured' });
 }
 
 /** Send a private Producer -> Creator Cue to the Creator Monitor (never shown on OBS!). */
-export function sendProducerCue(text, level = 'info') {
+export async function sendProducerCue(text, level = 'info') {
   const clean = String(text || '').trim().slice(0, 220);
   if (!clean) return clearProducerCue();
-  state.producerCue = { text: clean, level, ts: Date.now() };
-  postState({ producerCue: state.producerCue });
-  addActionLog('cue → creator monitor: "' + clean + '"');
+  const payload = { text: clean, level, ts: Date.now() };
+  const res = await postState({ producerCue: payload });
+  if (!res.ok) {
+    addActionLog('cue failed (' + res.error + '): "' + clean + '"');
+    throw new Error(res.error || 'could not send cue');
+  }
+  state.producerCue = res.localOnly ? { ...payload, _localOnly: true } : payload;
+  addActionLog((res.localOnly ? 'cue (local preview): "' : 'cue sent to bridge: "') + clean + '"');
   busEmit('session:updated', { kind: 'cue' });
   return state.producerCue;
 }
 
-export function clearProducerCue() {
+export async function clearProducerCue() {
+  const res = await postState({ producerCue: null });
+  if (!res.ok) {
+    addActionLog('clear cue failed (' + res.error + ')');
+    throw new Error(res.error || 'could not clear cue');
+  }
   state.producerCue = null;
-  postState({ producerCue: null });
   addActionLog('cleared producer cue');
   busEmit('session:updated', { kind: 'cue' });
 }
@@ -963,27 +1020,24 @@ export function openCreatorMonitor() {
 export function stopAllAudio() {
   if (sounds) sounds.stop();
   if (tts) tts.clear();
-  try {
-    if (window.speechSynthesis) window.speechSynthesis.cancel();
-  } catch { /* ignore */ }
   addActionLog('PANIC MUTE — stopped all sounds & TTS');
 }
 
-export function resetCounters({ clearFeed = false } = {}) {
+export function resetCounters({ clearFeed = false, remote = true } = {}) {
   state.stats = { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0, viewers: 0, peakViewers: 0 };
   state.battle = null;
   state.latestFollower = null;
   state.topGifter = { user: null, total: 0 };
   state.giftTotals.clear();
   if (clearFeed) state.feed = [];
-  sendAction({ do: 'reset-session' });
+  if (remote) sendAction({ do: 'reset-session' });
   addActionLog(clearFeed ? 'switched stream — cleared previous stats & feed' : 'session counters reset');
   busEmit('session:updated', { kind: 'stats' });
 }
 
 // -- 1-Click Settings Backup & Restore --------------------------------------
 
-export function exportSettingsBackup() {
+export async function exportSettingsBackup() {
   let theme = 'slate';
   let monitorPrefs = null;
   try {
@@ -1015,7 +1069,21 @@ export function exportSettingsBackup() {
   const json = JSON.stringify(payload, null, 2) + '\n';
 
   if (window.__showdeckNative && typeof window.__showdeckNative.saveTextFile === 'function') {
-    window.__showdeckNative.saveTextFile(filename, json);
+    const nativeRes = await window.__showdeckNative.saveTextFile(filename, json);
+    if (nativeRes && typeof nativeRes === 'object') {
+      if (nativeRes.ok) {
+        const savedName = nativeRes.filename || filename;
+        addActionLog('exported settings backup: ' + savedName);
+        return { ok: true, filename: savedName, payload };
+      }
+      return {
+        ok: false,
+        cancelled: Boolean(nativeRes.cancelled),
+        error: nativeRes.cancelled ? 'Backup save cancelled.' : (nativeRes.error || 'Could not save backup file.'),
+        filename,
+        payload,
+      };
+    }
   } else {
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1028,7 +1096,7 @@ export function exportSettingsBackup() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   addActionLog('exported settings backup: ' + filename);
-  return { filename, payload };
+  return { ok: true, filename, payload };
 }
 
 export async function importSettingsBackup(rawText) {
@@ -1036,29 +1104,66 @@ export async function importSettingsBackup(rawText) {
   if (!parsed.ok) return parsed;
 
   const { statePatch, rules, loyaltyConfig, ui } = parsed.backup;
+  const summary = { ...parsed.summary };
+  const isHttp = location.protocol === 'http:' || location.protocol === 'https:';
+  const failures = [];
+  let appliedAny = false;
 
   if (statePatch && Object.keys(statePatch).length > 0) {
-    if (statePatch.brand) {
-      brandStore.save(statePatch.brand, { sync: false });
-      busEmit('brand:changed', brandStore.get());
+    let stateSynced = true;
+    if (isHttp) {
+      try {
+        const res = await fetch('/state', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify(statePatch),
+        });
+        if (!res.ok) {
+          stateSynced = false;
+          failures.push(`studio state (HTTP ${res.status})`);
+        }
+      } catch (err) {
+        stateSynced = false;
+        failures.push(`studio state (${err && err.message ? err.message : 'network error'})`);
+      }
     }
-    applyBridgeState(statePatch);
-    if (location.protocol === 'http:' || location.protocol === 'https:') {
-      await fetch('/state', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-        body: JSON.stringify(statePatch),
-      }).catch(() => {});
+    if (stateSynced) {
+      if (statePatch.brand) {
+        brandStore.save(statePatch.brand, { sync: false });
+        busEmit('brand:changed', brandStore.get());
+      }
+      applyBridgeState(statePatch);
+      appliedAny = true;
+    } else {
+      summary.hasBrand = false;
+      summary.hasGoals = false;
+      summary.hasModeration = false;
+      summary.hasHighlights = false;
+      summary.hasWheel = false;
+      summary.hasTimer = false;
+      summary.hasTts = false;
     }
   }
 
   if (Array.isArray(rules)) {
     state.rules = rules.map(sanitizeRule);
     writeRulesLocal(state.rules);
+    appliedAny = true;
   }
 
-  if (loyaltyConfig && (location.protocol === 'http:' || location.protocol === 'https:')) {
-    await updateLoyaltyConfig(loyaltyConfig).catch(() => {});
+  if (loyaltyConfig) {
+    if (isHttp) {
+      try {
+        await updateLoyaltyConfig(loyaltyConfig);
+        appliedAny = true;
+      } catch (err) {
+        summary.hasLoyalty = false;
+        failures.push(`loyalty config (${err && err.message ? err.message : 'request failed'})`);
+      }
+    } else {
+      summary.hasLoyalty = false;
+      failures.push('loyalty config (bridge offline)');
+    }
   }
 
   if (ui && ui.theme) {
@@ -1077,9 +1182,18 @@ export async function importSettingsBackup(rawText) {
     } catch { /* ignore */ }
   }
 
-  addActionLog('restored settings backup' + (parsed.summary.rulesCount ? ` (${parsed.summary.rulesCount} rules)` : ''));
   busEmit('session:updated', { kind: 'state' });
-  return { ok: true, summary: parsed.summary };
+
+  if (failures.length > 0) {
+    const msg = appliedAny
+      ? `Partially restored — failed to sync ${failures.join(' & ')}.`
+      : `Could not sync restored settings: ${failures.join(' & ')}.`;
+    addActionLog('backup restore warning: ' + msg);
+    return { ok: false, partial: appliedAny, error: msg, failures, summary };
+  }
+
+  addActionLog('restored settings backup' + (summary.rulesCount ? ` (${summary.rulesCount} rules)` : ''));
+  return { ok: true, summary };
 }
 
 // -- Bridge control APIs ----------------------------------------------------
@@ -1087,23 +1201,42 @@ export async function importSettingsBackup(rawText) {
 export async function switchBridgeSource(opts) {
   const prevMode = state.meta.mode;
   const prevHandle = state.meta.handle;
-  const res = await fetch('/api/connect', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'showdeck' },
-    body: JSON.stringify(opts || {}),
-  });
+  let res;
+  try {
+    res = await fetch('/api/connect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'showdeck' },
+      body: JSON.stringify(opts || {}),
+    });
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : 'Network error' };
+  }
   const data = await res.json().catch(() => ({ ok: false, error: 'HTTP ' + res.status }));
+  if (!res.ok) data.ok = false;
   if (data.status) {
     const nextMode = data.status.mode;
     const nextHandle = data.status.handle;
     state.meta = { ...state.meta, ...data.status };
-    // Auto-clear stale Demo/Mock or previous stream stats whenever switching sources
-    // so fake demo diamonds never bleed into a real live stream!
+    // Reconcile local session from the bridge's fresh snapshot when switching
+    // sources — NEVER send a second remote reset-session that would wipe
+    // initial events (e.g. 142 mock viewers) already emitted! (live30)
     const changedSource =
       prevMode !== nextMode ||
       (nextMode === 'tiktok' && prevHandle && nextHandle && prevHandle !== nextHandle);
     if (changedSource && (prevMode === 'mock' || nextMode === 'tiktok' || nextMode === 'mock')) {
-      resetCounters({ clearFeed: true });
+      const sess = data.status.liveSession;
+      if (sess && typeof sess === 'object') {
+        state.stats = { diamonds: 0, likes: 0, follows: 0, shares: 0, comments: 0, viewers: 0, peakViewers: 0, ...(sess.stats || {}) };
+        state.startedAt = 'startedAt' in sess ? sess.startedAt : null;
+        state.battle = 'battle' in sess ? sess.battle : null;
+        state.topGifter = sess.topGifter ? { ...sess.topGifter } : { user: null, total: 0 };
+        state.latestFollower = 'latestFollower' in sess ? sess.latestFollower : null;
+        state.giftTotals.clear();
+        state.feed = Array.isArray(sess.recentEvents) ? sess.recentEvents.slice().reverse().slice(0, FEED_LIMIT) : [];
+        busEmit('session:updated', { kind: 'stats' });
+      } else {
+        resetCounters({ clearFeed: true, remote: false });
+      }
     }
     busEmit('session:updated', { kind: 'meta' });
   }
@@ -1111,12 +1244,18 @@ export async function switchBridgeSource(opts) {
 }
 
 export async function connectPlatform(opts) {
-  const res = await fetch('/api/platforms', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'showdeck' },
-    body: JSON.stringify(opts || {}),
-  });
+  let res;
+  try {
+    res = await fetch('/api/platforms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'showdeck' },
+      body: JSON.stringify(opts || {}),
+    });
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : 'Network error' };
+  }
   const data = await res.json().catch(() => ({ ok: false, error: 'HTTP ' + res.status }));
+  if (!res.ok) data.ok = false;
   if (data.status) {
     state.meta = { ...state.meta, ...data.status };
     busEmit('session:updated', { kind: 'meta' });

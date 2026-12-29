@@ -1,13 +1,8 @@
 // SHOWDECK — Clips tool: the clip planner (Phase 5).
 //
 // Mark clips on a local recording by hand, auto-mark them from a bridge
-// session log, generate the plain-text ffmpeg cut scripts (.bat / .sh) and
-// attempt a best-effort realtime 9:16 crop capture. All the math lives in
-// core/clips-core.js (pure, node-tested); this file is only DOM.
-//
-// Plain ES module: no build step, no network, DOM built with
-// document.createElement exactly like main.js, styles scoped to this tool
-// and injected as <style id="clips-styles">. Clip state lives at module
+// session log, generate plain-text ffmpeg cut scripts (.bat / .sh), and
+// attempt best-effort realtime 9:16 crop capture; clip state lives at module
 // level so flipping routes and coming back keeps your marks.
 
 import { registerTool, emitStatus } from '../main.js';
@@ -25,6 +20,7 @@ import {
 const state = {
   url: null,        // object URL of the loaded recording
   fileName: '',     // its file name (default for the recording path input)
+  fileKey: '',      // name + size + mtime identity to distinguish switching files
   duration: 0,
   clips: [],        // {label, inSec, outSec}
   selected: -1,     // selected clip row (click a row: seek + select)
@@ -194,7 +190,6 @@ function buildClips(panel) {
   fileInput.id = 'cl-file';
   fileInput.type = 'file';
   fileInput.accept = 'video/*';
-  fileInput.className = 'cl-file';
   secRec.appendChild(fileInput);
 
   const videoWrap = el('div', 'cl-video-wrap');
@@ -263,6 +258,7 @@ function buildClips(panel) {
     });
     state.pendingIn = null;
     pendEl.textContent = '';
+    invalidateGenerated();
     renderClips();
     setStatus('clip added: ' + formatTC(inSec) + ' to ' + formatTC(out));
   }, 'mark the clip end and add the clip');
@@ -298,17 +294,31 @@ function buildClips(panel) {
   fileInput.addEventListener('change', () => {
     const file = fileInput.files && fileInput.files[0];
     if (!file) return;
+    const nextKey = `${file.name}:${file.size}:${file.lastModified}`;
+    const replacingRecording = Boolean(state.url) && state.fileKey !== nextKey;
     if (state.url) URL.revokeObjectURL(state.url);
     state.url = URL.createObjectURL(file);
     state.fileName = file.name;
+    state.fileKey = nextKey;
     state.duration = 0;
     state.pendingIn = null;
     pendEl.textContent = '';
+    if (replacingRecording) {
+      state.clips = [];
+      state.selected = -1;
+      state.offset = null;
+      renderClips();
+      if (state.events.length) doFind();
+    }
+    invalidateGenerated();
     emptyHint.style.display = 'none';
     video.src = state.url;
     pathInput.value = file.name;
     scrub.disabled = false;
-    setStatus('loaded ' + file.name + ' (' + (file.size / 1048576).toFixed(1) + ' MB)');
+    setStatus(
+      'loaded ' + file.name + ' (' + (file.size / 1048576).toFixed(1) + ' MB)' +
+      (replacingRecording ? ' — cleared previous recording clips' : ''),
+    );
   });
 
   video.addEventListener('loadedmetadata', () => {
@@ -449,10 +459,9 @@ function buildClips(panel) {
 
       const label = document.createElement('input');
       label.type = 'text';
-      label.className = 'cl-label';
       label.value = clip.label;
       label.title = 'clip label (used in the generated file names)';
-      label.addEventListener('input', () => { clip.label = label.value; });
+      label.addEventListener('input', () => { clip.label = label.value; invalidateGenerated(); });
       label.addEventListener('click', (ev) => ev.stopPropagation());
       row.appendChild(label);
 
@@ -467,6 +476,7 @@ function buildClips(panel) {
         state.clips.splice(i, 1);
         if (state.selected === i) state.selected = -1;
         else if (state.selected > i) state.selected -= 1;
+        invalidateGenerated();
         renderClips();
         setStatus('clip removed');
       }, 'delete this clip');
@@ -483,7 +493,6 @@ function buildClips(panel) {
       listBox.appendChild(row);
     });
   }
-  renderClips();
 
   // == (c) cut script ======================================================
 
@@ -541,11 +550,27 @@ function buildClips(panel) {
 
   const pre = el('pre', 'cl-pre');
   pre.id = 'cl-out';
-  pre.textContent = 'GENERATE fills this box. Plain text: read it before you run it.';
+  const DEFAULT_PRE_TEXT = 'GENERATE fills this box. Plain text: read it before you run it.';
+  pre.textContent = DEFAULT_PRE_TEXT;
   secCut.appendChild(pre);
 
+  function syncGeneratedUI() {
+    const parts = [state.lastGen.bat, state.lastGen.sh].filter((t) => t != null);
+    pre.textContent = parts.length ? parts.join('\n') : DEFAULT_PRE_TEXT;
+    dlBat.disabled = state.lastGen.bat == null;
+    dlSh.disabled = state.lastGen.sh == null;
+  }
+
+  function invalidateGenerated() {
+    state.lastGen.bat = null;
+    state.lastGen.sh = null;
+    syncGeneratedUI();
+  }
+
+  pathInput.addEventListener('input', invalidateGenerated);
+  pad.addEventListener('change', invalidateGenerated);
+
   const cutNote = el('p', 'cl-note');
-  cutNote.innerHTML = '';
   const cutNoteStrong = el('strong', null, 'Plain text. ');
   cutNote.appendChild(cutNoteStrong);
   cutNote.appendChild(document.createTextNode(
@@ -569,15 +594,17 @@ function buildClips(panel) {
     }
     const path = pathInput.value.trim() || 'recording.mp4';
     const padSec = pad.checked ? 0.5 : 0;
-    const { bat, sh } = buildCutScript(state.clips, path, padSec);
-    state.lastGen.bat = wantBat ? bat : null;
-    state.lastGen.sh = wantSh ? sh : null;
-    const text = [state.lastGen.bat, state.lastGen.sh]
-      .filter((t) => t != null)
-      .join('\n');
-    pre.textContent = text;
-    dlBat.disabled = !wantBat;
-    dlSh.disabled = !wantSh;
+    let built;
+    try {
+      built = buildCutScript(state.clips, path, padSec, { bat: wantBat, sh: wantSh });
+    } catch (err) {
+      invalidateGenerated();
+      setStatus(err.message, 'err');
+      return;
+    }
+    state.lastGen.bat = wantBat ? built.bat : null;
+    state.lastGen.sh = wantSh ? built.sh : null;
+    syncGeneratedUI();
     setStatus(
       'generated: ' + state.clips.length + ' clip' +
       (state.clips.length === 1 ? '' : 's') + ', one ffmpeg line per clip per script' +
@@ -602,7 +629,6 @@ function buildClips(panel) {
   logInput.id = 'cl-log';
   logInput.type = 'file';
   logInput.accept = '.jsonl,.json,.txt';
-  logInput.className = 'cl-file';
   logRow.append(sessSelect, loadSessBtn, logInput);
   secAuto.appendChild(logRow);
 
@@ -613,7 +639,6 @@ function buildClips(panel) {
   alignTc.id = 'cl-align-tc';
   alignTc.type = 'text';
   alignTc.placeholder = '00:00:08.000 or 8';
-  alignTc.value = '';
   alignTc.size = 14;
   alignTc.className = 'cl-path';
   alignTc.style.width = '170px';
@@ -646,14 +671,11 @@ function buildClips(panel) {
     state.offset = null;
     state.moments = [];
     if (!state.events.length) {
+      momentBox.textContent = '';
       setAuto('no usable events in ' + labelName + ' (needs one JSON object per line)', 'err');
       drawSpikes();
       return;
     }
-    setAuto(
-      state.events.length + ' events loaded from ' + labelName +
-      '. Hype spikes plotted above — hit FIND MOMENTS or ALIGN with a flash timecode.',
-    );
     doFind();
     drawSpikes();
   }
@@ -713,7 +735,7 @@ function buildClips(panel) {
     }
     const flash = flashEvent();
     if (!flash) {
-      setAuto('no flash marker in this log: the live panel MARKER button logs one at stream start', 'err');
+      setAuto('no flash marker in this log: ALIGN requires a {"type":"system","text":"flash","ts":...} event in the imported session log', 'err');
       return;
     }
     const v = parseTC(alignTc.value);
@@ -722,11 +744,13 @@ function buildClips(panel) {
       return;
     }
     state.offset = computeOffset(flash.ts, state.baseTs, v);
-    drawSpikes();
+    doFind();
     setAuto(
       'aligned: flash (session ' + formatTC((flash.ts - state.baseTs) / 1000) +
       ') sits at video ' + formatTC(v) + ', offset ' +
-      (state.offset >= 0 ? '+' : '') + state.offset.toFixed(1) + 's. FIND MOMENTS now lists true video timecodes.',
+      (state.offset >= 0 ? '+' : '') + state.offset.toFixed(1) + 's. ' +
+      state.moments.length + ' moment' + (state.moments.length === 1 ? '' : 's') +
+      ' updated to recording timecodes.',
     );
   }
 
@@ -773,6 +797,7 @@ function buildClips(panel) {
           inSec: Math.max(0, m.startSec),
           outSec: m.endSec,
         });
+        invalidateGenerated();
         renderClips();
         setStatus('moment added as clip: ' + formatTC(m.startSec) + ' - ' + formatTC(m.endSec));
       }, 'append this window to the clip list');
@@ -855,6 +880,26 @@ function buildClips(panel) {
     recording = true;
     setCap('recording ' + (outSec - span.inSec).toFixed(1) + 's in REALTIME - keep this tab in front...');
 
+    const origMuted = video.muted;
+    let stream = null;
+    let timer = null;
+    let stopFn = null;
+    let cleaned = false;
+    function finishCleanup() {
+      if (cleaned) return;
+      cleaned = true;
+      clearTimeout(timer);
+      timer = null;
+      if (stopFn) video.removeEventListener('ended', stopFn);
+      stopFn = null;
+      recording = false;
+      if (stream) {
+        for (const t of stream.getTracks()) t.stop();
+      }
+      video.pause();
+      video.muted = origMuted;
+    }
+
     // offscreen 1080x1920 canvas: blurred stretched background fill, then
     // the video cover-cropped to 9:16 on top of it
     const W = 1080;
@@ -887,49 +932,59 @@ function buildClips(panel) {
       }
     }
 
-    const stream = canvas.captureStream(30);
     let audioNote = 'with element audio';
-    try {
-      const ms = video.captureStream ? video.captureStream() : null;
-      if (ms) {
-        for (const track of ms.getAudioTracks()) stream.addTrack(track);
-        if (!ms.getAudioTracks().length) audioNote = 'no audio track in the element stream';
-      } else {
-        audioNote = 'no audio (element captureStream unavailable here)';
-      }
-    } catch {
-      audioNote = 'no audio (element captureStream failed here)';
-    }
-
-    const candidates = [
-      'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-      'video/mp4;codecs=avc1',
-      'video/mp4',
-      'video/webm;codecs=vp9,opus',
-      'video/webm;codecs=vp8,opus',
-      'video/webm',
-    ];
-    const mime = candidates.find((t) => MediaRecorder.isTypeSupported(t)) || '';
-    const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
-
-    let chunks = [];
+    let mime = '';
+    let ext = 'webm';
     let recorder;
     try {
+      if (typeof canvas.captureStream !== 'function') {
+        throw new Error('canvas.captureStream is unavailable in this browser');
+      }
+      stream = canvas.captureStream(30);
+      try {
+        const ms = video.captureStream ? video.captureStream() : null;
+        if (ms) {
+          for (const track of ms.getAudioTracks()) stream.addTrack(track);
+          if (!ms.getAudioTracks().length) audioNote = 'no audio track in the element stream';
+        } else {
+          audioNote = 'no audio (element captureStream unavailable here)';
+        }
+      } catch {
+        audioNote = 'no audio (element captureStream failed here)';
+      }
+
+      const candidates = [
+        'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+        'video/mp4;codecs=avc1',
+        'video/mp4',
+        'video/webm;codecs=vp9,opus',
+        'video/webm;codecs=vp8,opus',
+        'video/webm',
+      ];
+      mime = typeof MediaRecorder.isTypeSupported === 'function'
+        ? (candidates.find((t) => MediaRecorder.isTypeSupported(t)) || '')
+        : '';
+      ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
+
       recorder = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 8000000 } : undefined);
     } catch {
-      recording = false;
-      for (const t of stream.getTracks()) t.stop();
+      finishCleanup();
       setCap('MediaRecorder refused to start (' + (mime || 'no supported mime') + ') - use the ffmpeg cut script', 'err');
       return;
     }
+
+    const chunks = [];
     recorder.ondataavailable = (ev) => {
       if (ev.data && ev.data.size) chunks.push(ev.data);
     };
+    recorder.onerror = () => {
+      finishCleanup();
+      setCap('capture failed - use the ffmpeg cut script', 'err');
+    };
     recorder.onstop = () => {
+      finishCleanup();
       const blob = new Blob(chunks, { type: mime || 'video/webm' });
       const kb = blob.size / 1024;
-      for (const t of stream.getTracks()) t.stop();
-      video.pause();
       if (!blob.size) {
         setCap('capture produced an empty file - the tab likely lost foreground. The ffmpeg cut script is the reliable path.', 'err');
         return;
@@ -960,20 +1015,26 @@ function buildClips(panel) {
         await video.play();
         audioNote = 'no audio (had to play muted)';
       } catch {
-        recording = false;
-        for (const t of stream.getTracks()) t.stop();
+        finishCleanup();
         setCap('the browser would not play the video - click RECORD CROP again in the foreground tab', 'err');
         return;
       }
     }
 
-    const stop = () => {
+    stopFn = () => {
       if (recorder.state !== 'inactive') recorder.stop();
     };
-    const timer = setTimeout(stop, (outSec - span.inSec) * 1000 + 250);
-    video.addEventListener('ended', stop, { once: true });
+    timer = setTimeout(stopFn, (outSec - span.inSec) * 1000 + 250);
+    video.addEventListener('ended', stopFn, { once: true });
 
-    recorder.start(250);
+    try {
+      recorder.start(250);
+    } catch {
+      finishCleanup();
+      setCap('MediaRecorder refused to start (' + (mime || 'no supported mime') + ') - use the ffmpeg cut script', 'err');
+      return;
+    }
+
     const drawLoop = () => {
       if (recorder.state === 'inactive') return;
       drawFrame();
@@ -981,26 +1042,17 @@ function buildClips(panel) {
     };
     drawFrame();
     requestAnimationFrame(drawLoop);
-
-    // the recorder's onstop cleans up; this just clears the wall timer
-    const watch = setInterval(() => {
-      if (recorder.state === 'inactive') {
-        clearTimeout(timer);
-        clearInterval(watch);
-        recording = false;
-      }
-    }, 200);
   }
 
   // ---- boot --------------------------------------------------------------
 
   if (state.url) {
     // coming back from another route: same recording, keep the marks
-    fileInput.value = '';
     emptyHint.style.display = 'none';
     video.src = state.url;
     scrub.disabled = false;
   }
+  syncGeneratedUI();
   renderClips();
   emitStatus('clips: ready - load a recording to start marking', 'ok');
 }
@@ -1008,7 +1060,5 @@ function buildClips(panel) {
 registerTool('clips', {
   title: 'Clips',
   group: 'POST',
-  mount(panel) {
-    buildClips(panel);
-  },
+  mount: buildClips,
 });

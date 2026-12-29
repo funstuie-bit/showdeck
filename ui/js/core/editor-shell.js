@@ -204,6 +204,24 @@ export function snapFraction(v, threshold = SNAP_THRESH) {
 }
 
 /**
+ * Shared hidden file input + button pair for importing a JSON file.
+ * Resets input.value before dispatching so re-selecting the same file works.
+ */
+export function createJsonFilePicker(onFile, label = 'Import JSON') {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'application/json,.json';
+  input.className = 'ed-hidden';
+  const button = btn('ed-btn', label, () => input.click());
+  input.addEventListener('change', () => {
+    const f = input.files && input.files[0];
+    input.value = '';
+    if (f) onFile(f);
+  });
+  return { button, input };
+}
+
+/**
  * Mount a full 3-column layer editor into `panel`.
  *
  * @param {HTMLElement} panel

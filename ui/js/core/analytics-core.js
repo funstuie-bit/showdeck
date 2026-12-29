@@ -22,7 +22,7 @@ export function parseSessionSummary(name, text) {
   const platforms = {};
   const minuteBuckets = new Map();
   const hourCounts = new Map();
-  const userTotals = new Map(); // lower -> { user, platform, diamonds, comments, likes, follows }
+  const userTotals = new Map(); // lower -> { user, platform, diamonds, comments, likes }
 
   for (const raw of lines) {
     const trimmed = raw.trim();
@@ -50,7 +50,7 @@ export function parseSessionSummary(name, text) {
     if (uKey) {
       uRec = userTotals.get(uKey);
       if (!uRec) {
-        uRec = { user: uName, platform: plat, diamonds: 0, comments: 0, likes: 0, follows: 0 };
+        uRec = { user: uName, platform: plat, diamonds: 0, comments: 0, likes: 0 };
         userTotals.set(uKey, uRec);
       }
     }
@@ -70,7 +70,6 @@ export function parseSessionSummary(name, text) {
       }
       case 'follow':
         follows += 1;
-        if (uRec) uRec.follows += 1;
         break;
       case 'share':
         shares += 1;
@@ -81,8 +80,6 @@ export function parseSessionSummary(name, text) {
       case 'comment':
         comments += 1;
         if (uRec) uRec.comments += 1;
-        break;
-      default:
         break;
     }
   }
@@ -198,6 +195,7 @@ export function makeSessionAggregate() {
       .slice(0, 15);
 
     const topChatters = Array.from(globalUsers.values())
+      .filter((u) => u.comments > 0)
       .sort((a, b) => b.comments - a.comments || b.streams - a.streams)
       .slice(0, 15);
 

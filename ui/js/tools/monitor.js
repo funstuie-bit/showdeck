@@ -17,6 +17,7 @@ import { on as busOn } from '../core/bus.js';
 import { startBridge, onEvent } from '../live/ws.js';
 import { checkModeration } from '../core/engage-core.js';
 import { classifyHighlight, matchesChatSearch, formatStreamDuration } from '../core/highlights-core.js';
+import { formatClock } from '../core/state-defaults.js';
 
 const FONT_SIZE_KEY = 'showdeck.monitor.fontSize';
 const COMPACT_KEY = 'showdeck.monitor.compact';
@@ -57,15 +58,6 @@ function makeBadge(platform) {
   s.style.background = m.bg;
   s.style.color = m.fg;
   return s;
-}
-
-function fmtClock(sec) {
-  const s = Math.max(0, Math.floor(sec || 0));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const r = s % 60;
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(h)}:${pad(m)}:${pad(r)}`;
 }
 
 function ensureStyles() {
@@ -598,10 +590,17 @@ registerTool('monitor', {
     pinnedDismiss.type = 'button';
     pinnedDismiss.className = 'cm-ctrl-btn';
     pinnedDismiss.textContent = 'Dismiss (Esc)';
-    pinnedDismiss.addEventListener('click', () => {
-      fetch('/featured', { method: 'DELETE' }).catch(() => {});
-      renderPinned(null);
-    });
+    async function dismissPinned() {
+      try {
+        const res = await fetch('/featured', { method: 'DELETE' });
+        if (res.status !== 204 && !res.ok) throw new Error('HTTP ' + res.status);
+        renderPinned(null);
+      } catch {
+        pinnedDismiss.textContent = 'Dismiss failed';
+        setTimeout(() => { pinnedDismiss.textContent = 'Dismiss (Esc)'; }, 1800);
+      }
+    }
+    pinnedDismiss.addEventListener('click', dismissPinned);
     pinnedKicker.append(pinnedKickerTxt, pinnedDismiss);
     const pinnedUser = document.createElement('div');
     pinnedUser.className = 'cm-pinned-user';
@@ -775,7 +774,7 @@ registerTool('monitor', {
         ? Math.max(0, Math.ceil((timerState.endsAt - Date.now()) / 1000))
         : Math.max(0, Math.floor(timerState.remainingSec || 0));
       timerKicker.textContent = timerState.label || 'SUBATHON TIMER';
-      timerVal.textContent = fmtClock(rem);
+      timerVal.textContent = formatClock(rem || 0);
       timerCard.style.display = 'block';
     }
 
@@ -925,9 +924,11 @@ registerTool('monitor', {
       renderStats();
     }
 
-    const seenEvents = new Set();
+    const replaySigs = new Map();
+    let receivedWsHydrate = false;
+    let receivedLiveEvent = false;
     function evSig(ev) {
-      return `${ev.type}|${ev.ts || 0}|${ev.user || ''}|${ev.text || ev.gift || ev.coins || ''}`;
+      return `${ev.platform || ''}|${ev.type}|${ev.ts || 0}|${ev.user || ''}|${ev.text || ev.gift || ev.coins || ''}|${ev.diamonds || 0}|${ev.count || 0}`;
     }
 
     function applyHydration(sess) {
@@ -943,20 +944,30 @@ registerTool('monitor', {
         ? { user: sess.topGifter.user, total: Number(sess.topGifter.total) || 0 }
         : { user: '', total: 0 };
       giftTotals.clear();
-      seenEvents.clear();
+      const hasAuthoritativeTotals = Boolean(sess.giftTotals && typeof sess.giftTotals === 'object');
+      if (hasAuthoritativeTotals) {
+        for (const [u, tot] of Object.entries(sess.giftTotals)) {
+          const n = Number(tot) || 0;
+          if (n > 0) giftTotals.set(u, n);
+        }
+      }
+      replaySigs.clear();
       chatBuffer.length = 0;
 
       chatFeed.replaceChildren();
       actList.replaceChildren();
       const recent = Array.isArray(sess.recentEvents) ? sess.recentEvents : [];
       for (const ev of recent) {
-        seenEvents.add(evSig(ev));
+        if (ev.type !== 'like') {
+          const sig = evSig(ev);
+          replaySigs.set(sig, (replaySigs.get(sig) || 0) + 1);
+        }
         if (ev.type === 'comment') {
           pushChatItem(ev);
         } else if (ev.type === 'gift') {
           const d = Number(ev.diamonds) || 0;
           const u = ev.user || 'viewer';
-          giftTotals.set(u, (giftTotals.get(u) || 0) + d);
+          if (!hasAuthoritativeTotals) giftTotals.set(u, (giftTotals.get(u) || 0) + d);
           const isBig = classifyHighlight(ev, highlights, brand.name).reasons.includes('big-gift');
           prependActivity(isBig ? 'gift big-gift' : 'gift', `${u} sent ${ev.gift || 'Gift'} (${d.toLocaleString()} 💎)`, ev.platform);
           if (isBig) pushChatItem(ev);
@@ -969,6 +980,9 @@ registerTool('monitor', {
           prependActivity('gift', `${ev.user || 'Someone'} subscribed!`, ev.platform);
         }
       }
+      if (!hasAuthoritativeTotals && topGifter.user && topGifter.total > (giftTotals.get(topGifter.user) || 0)) {
+        giftTotals.set(topGifter.user, topGifter.total);
+      }
       if (chatFeed.children.length === 0) chatFeed.appendChild(chatEmpty);
       if (actList.children.length === 0) actList.appendChild(actEmpty);
       renderPill();
@@ -977,6 +991,7 @@ registerTool('monitor', {
 
     const offEv = onEvent((ev) => {
       if (!shell.isConnected) { offEv(); return; }
+      receivedLiveEvent = true;
       if (ev.type === 'viewers') {
         const v = Math.max(0, Math.floor(Number(ev.count) || 0));
         stats.viewers = v;
@@ -996,11 +1011,14 @@ registerTool('monitor', {
         renderBattle({ active: Boolean(ev.active), competitors: merged });
         return;
       }
-      const sig = evSig(ev);
-      if (ev.type !== 'like' && seenEvents.has(sig)) return;
       if (ev.type !== 'like') {
-        seenEvents.add(sig);
-        if (seenEvents.size > 200) seenEvents.delete(seenEvents.values().next().value);
+        const sig = evSig(ev);
+        const pending = replaySigs.get(sig) || 0;
+        if (pending > 0) {
+          if (pending === 1) replaySigs.delete(sig);
+          else replaySigs.set(sig, pending - 1);
+          return;
+        }
       }
       if (ev.type === 'comment') {
         pushChatItem(ev);
@@ -1045,8 +1063,7 @@ registerTool('monitor', {
           searchIn.blur();
           rebuildChatFeed();
         } else if (pinnedCard.style.display !== 'none') {
-          fetch('/featured', { method: 'DELETE' }).catch(() => {});
-          renderPinned(null);
+          dismissPinned();
         }
         return;
       }
@@ -1086,6 +1103,7 @@ registerTool('monitor', {
 
     const offHydrate = busOn('session-hydrate', (sess) => {
       if (!shell.isConnected) { offHydrate(); return; }
+      receivedWsHydrate = true;
       applyHydration(sess);
     });
     const offState = busOn('bridge-state', (st) => {
@@ -1108,7 +1126,9 @@ registerTool('monitor', {
           if (!d || !shell.isConnected) return;
           applyMeta(d);
           if (d.state) applyRemoteState(d.state);
-          if (d.liveSession) applyHydration(d.liveSession);
+          if (d.liveSession && !receivedWsHydrate && !receivedLiveEvent) {
+            applyHydration(d.liveSession);
+          }
         })
         .catch(() => {});
     }

@@ -5,6 +5,7 @@ const { chromium, webkit } = require('playwright');
 const engine = process.env.BROWSER === 'webkit' ? webkit : chromium;
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const { installStaticRoutes } = require('./bench-static-route.cjs');
 
 async function run(browser) {
   const cpu = Number(process.env.CPU || 1);
@@ -14,14 +15,7 @@ async function run(browser) {
   const page = await browser.newPage({ viewport: { width: 1600, height: 960 } });
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
-  await page.routeWebSocket('**/events*', () => {});
-  await page.route('**/*', route => {
-    const { pathname } = new URL(route.request().url());
-    if (pathname.startsWith('/api/')) return route.fulfill({ json: {} });
-    const file = path.resolve(ui, '.' + (pathname === '/' ? '/index.html' : pathname));
-    if (!file.startsWith(ui + path.sep)) return route.abort();
-    return route.fulfill({ path: file });
-  });
+  await installStaticRoutes(page, ui);
   await page.goto('http://127.0.0.1:7777/#/clips');
   await page.waitForSelector('#cl-video');
   if (cpu !== 1) {
@@ -90,6 +84,7 @@ async function run(browser) {
     return {
       medianMs: samples.sort((a, b) => a - b)[2],
       resized: canvas.width === canvas.parentElement.clientWidth,
+      alignedMatchesRescored: aligned === rescored,
       changed: new Set(images).size,
       images,
     };
@@ -98,7 +93,8 @@ async function run(browser) {
   console.log({ browser: browser.version(), cpu, events, medianMs: result.medianMs, fingerprint });
   assert.deepEqual(errors, []);
   assert.ok(result.resized);
-  assert.equal(result.changed, 9);
+  assert.ok(result.alignedMatchesRescored);
+  assert.equal(result.changed, 8);
   if (process.env.MAX_MS) assert.ok(result.medianMs < Number(process.env.MAX_MS));
 }
 

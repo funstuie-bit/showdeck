@@ -1,5 +1,4 @@
 // SHOWDECK — Pure chat auto-highlights, search & stream clock helpers.
-// Zero DOM dependencies so node tests exercise every path directly.
 
 /**
  * Format elapsed stream time (e.g. "00:14:32" or "1:05:19").
@@ -25,10 +24,7 @@ export function formatStreamDuration(startedAt, nowMs = Date.now()) {
  * @returns {{ highlighted: boolean, reasons: string[], matchedKeyword: string | null }}
  */
 export function classifyHighlight(ev, cfg = {}, brandName = '') {
-  if (!ev || typeof ev !== 'object') {
-    return { highlighted: false, reasons: [], matchedKeyword: null };
-  }
-  if (cfg && cfg.enabled === false) {
+  if (!ev || typeof ev !== 'object' || (cfg && cfg.enabled === false)) {
     return { highlighted: false, reasons: [], matchedKeyword: null };
   }
 
@@ -88,4 +84,29 @@ export function matchesChatSearch(ev, query) {
   if (!ev || typeof ev !== 'object') return false;
   const fields = [ev.user, ev.text, ev.gift, ev.platform, ev.type];
   return fields.some((f) => typeof f === 'string' && f.toLowerCase().includes(q));
+}
+
+/**
+ * Merge a battle start/armies/end event into the previous battle state,
+ * preserving competitor names when score-only armies frames arrive.
+ */
+export function mergeBattleState(prev, ev) {
+  const prevList = (prev && Array.isArray(prev.competitors)) ? prev.competitors : [];
+  const incoming = Array.isArray(ev && ev.competitors) ? ev.competitors : [];
+  const competitors = incoming.length > 0
+    ? incoming.map((c, idx) => {
+        const match = prevList.find((p) => p.id && c.id && String(p.id) === String(c.id)) || prevList[idx];
+        return {
+          id: String(c.id || idx),
+          name: c.name || (match && match.name) || `Host ${idx + 1}`,
+          score: Math.max(0, Math.floor(Number(c.score) || 0)),
+        };
+      })
+    : prevList.map((p) => ({ ...p }));
+  return {
+    active: Boolean(ev && ev.active),
+    status: (ev && ev.status) || (ev && ev.active ? 'update' : 'end'),
+    competitors,
+    updatedAt: Number(ev && ev.ts) || Date.now(),
+  };
 }
