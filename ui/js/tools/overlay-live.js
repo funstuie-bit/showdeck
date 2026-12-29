@@ -1,16 +1,8 @@
 // SHOWDECK — OBS overlay route (#/overlay-live).
 //
 // Transparent browser source for OBS Studio (1920x1080 horizontal OR 1080x1920
-// vertical for TikTok LIVE via ?layout=vertical).
-//
-// Features:
-// - Live state sync from bridge (/state + WS push): brand colors, multi-goals,
-//   moderation filter, live polls, giveaways, games, wheel slices, timer & featured comment.
-// - On-stream rule alerts with custom GIF/PNG/WebP/WebM/MP4 media + confetti.
-// - Multi-platform Live Chat Box (?widgets=chat&chatTheme=cards|minimal|neon).
-// - Mini-games: Like Race (?game=likerace), 2D-physics Gift Drop (?game=giftdrop),
-//   Spin Wheel (?game=wheel), and Subathon Timer (?game=timer).
-// - Optional TikTok safe-zone overlay guide (?safezone=1).
+// vertical for TikTok LIVE via ?layout=vertical, ?widgets=..., ?chatTheme=...,
+// ?game=likerace|giftdrop|wheel|timer, ?safezone=1).
 
 import { registerTool } from '../main.js';
 import { get as getBrand, applyRemote as applyRemoteBrand } from '../store/brand.js';
@@ -22,35 +14,13 @@ import { parseOverlayOptions } from '../core/widget-url.js';
 import { makeLikeRace, makeGiftDrop } from '../core/games-core.js';
 import { checkModeration } from '../core/engage-core.js';
 import { DEFAULT_WHEEL_SLICES, formatClock } from '../core/state-defaults.js';
+import { makePlatformBadge } from '../core/platform-badge.js';
 
 const GOAL_KEY = 'showdeck.goal';
 const GOAL_DEFAULT = 5000;
 const GAME_BOARD_MAX = 60;
 
-const PLATFORM_META = {
-  tiktok:    { tag: 'TT', bg: '#fe2c55', fg: '#ffffff' },
-  twitch:    { tag: 'TW', bg: '#9146ff', fg: '#ffffff' },
-  kick:      { tag: 'KK', bg: '#53fc18', fg: '#0a0f0a' },
-  youtube:   { tag: 'YT', bg: '#ff0000', fg: '#ffffff' },
-  instagram: { tag: 'IG', bg: '#e1306c', fg: '#ffffff' },
-  facebook:  { tag: 'FB', bg: '#1877f2', fg: '#ffffff' },
-  rumble:    { tag: 'RB', bg: '#85c742', fg: '#0a1205' },
-  custom:    { tag: 'EX', bg: '#38bdf8', fg: '#091118' },
-};
-
 let gameSounds = null;
-
-function makePlatformBadge(platform) {
-  const key = String(platform || '').toLowerCase();
-  const meta = PLATFORM_META[key];
-  if (!meta) return null;
-  const el = document.createElement('span');
-  el.className = 'obs-plat-badge';
-  el.textContent = meta.tag;
-  el.style.background = meta.bg;
-  el.style.color = meta.fg;
-  return el;
-}
 
 function ensureStyles() {
   if (document.getElementById('overlay-live-css')) return;
@@ -1079,7 +1049,7 @@ registerTool('overlay-live', {
         return;
       }
       featuredUser.replaceChildren();
-      const pb = makePlatformBadge(item.platform);
+      const pb = makePlatformBadge(item.platform, 'obs-plat-badge');
       if (pb) featuredUser.appendChild(pb);
       featuredUser.appendChild(document.createTextNode(item.user || ''));
       featuredTextEl.textContent = String(item.text).slice(0, 300);
@@ -1100,7 +1070,7 @@ registerTool('overlay-live', {
       if (!checkModeration(ev, moderation).allowed) return;
       const row = document.createElement('div');
       row.className = 'obs-chat-row';
-      const pb = makePlatformBadge(ev.platform);
+      const pb = makePlatformBadge(ev.platform, 'obs-plat-badge');
       if (pb) row.appendChild(pb);
       const u = document.createElement('span');
       u.className = 'obs-chat-user';
