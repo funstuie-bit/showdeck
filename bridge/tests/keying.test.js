@@ -125,14 +125,8 @@ test('wall flood keys the background and keeps a blob that touches no corner', (
   assert.notEqual(out.data, img.data);
   assert.deepEqual(Array.from(img.data), before); // input untouched
 
-  // whole red background (all four corners are red) -> alpha 0
-  assert.equal(A(out, 0, 0), 0);
-  assert.equal(A(out, 7, 7), 0);
   // blob survives fully opaque, edges included: rgbDist(blue, red) ~ 242
   // is far past the feather band (40..80), so boundary pixels ramp to 255
-  for (const [x, y] of [[3, 3], [4, 3], [3, 4], [4, 4]]) {
-    assert.equal(A(out, x, y), 255, `blob pixel (${x},${y})`);
-  }
   // exact pattern: every red pixel 0, every blue pixel 255
   for (let y = 0; y < 8; y++) {
     for (let x = 0; x < 8; x++) {

@@ -9,11 +9,11 @@
 
 import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 for (const name of readdirSync(dir).sort()) {
   if (name.endsWith('.test.js')) {
-    await import(join(dir, name));
+    await import(pathToFileURL(join(dir, name)).href);
   }
 }

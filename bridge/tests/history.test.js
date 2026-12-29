@@ -1,8 +1,5 @@
-// SHOWDECK — history.js unit tests (node:test).
-//
 // Each test loads its own fresh module instance: the appended query string
 // busts Node's ESM cache, so undo-stack state never leaks between cases.
-// The module under test is always ../../ui/js/core/history.js.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

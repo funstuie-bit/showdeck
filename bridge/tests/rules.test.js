@@ -124,6 +124,5 @@ test('apply: sound action keeps an unknown playback field intact', () => {
     [{ do: 'sound', id: 'chime', gain: 1, playback: 'queue' }]
   );
   const { actions } = apply(rule, { type: 'gift', gift: 'lion', user: 'sam' }, NOW);
-  assert.equal(actions[0].playback, 'queue');
   assert.deepEqual(actions, [{ do: 'sound', id: 'chime', gain: 1, playback: 'queue' }]);
 });

@@ -1,6 +1,3 @@
-// SHOWDECK v0.6.0 (Batch C) — YouTube Live, Companion Extension CORS/Ingest,
-// Viewer Loyalty & Ranks, and Multi-Session Analytics tests.
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -33,6 +30,10 @@ test('normalizeYoutubeTarget: resolves handles, video IDs, live URLs, and channe
   assert.deepEqual(normalizeYoutubeTarget('https://www.youtube.com/live/xyz98765432'), {
     label: 'xyz98765432',
     watchUrl: 'https://www.youtube.com/watch?v=xyz98765432',
+  });
+  assert.deepEqual(normalizeYoutubeTarget('UC1234567890abcdef123456'), {
+    label: 'UC1234567890abcdef123456',
+    watchUrl: 'https://www.youtube.com/channel/UC1234567890abcdef123456/live',
   });
   assert.equal(normalizeYoutubeTarget(''), null);
 });
@@ -83,6 +84,16 @@ test('parseYoutubeChatActions: parses text, Super Chat, Super Sticker, Membershi
           {
             addChatItemAction: {
               item: {
+                liveChatPaidStickerRenderer: {
+                  authorName: { simpleText: 'StickerFan' },
+                  purchaseAmountText: { simpleText: '$2.00' },
+                },
+              },
+            },
+          },
+          {
+            addChatItemAction: {
+              item: {
                 liveChatMembershipItemRenderer: {
                   authorName: { simpleText: 'NewMember' },
                 },
@@ -96,13 +107,16 @@ test('parseYoutubeChatActions: parses text, Super Chat, Super Sticker, Membershi
   const out = parseYoutubeChatActions(json, 5000);
   assert.equal(out.nextContinuation, 'NEXT_CONT_TOKEN_1234567890');
   assert.equal(out.timeoutMs, 3200);
-  assert.equal(out.events.length, 4);
+  assert.equal(out.events.length, 5);
   assert.deepEqual(out.events[0], { type: 'comment', platform: 'youtube', user: 'YT_Viewer', text: 'hello :fire:', ts: 5000 });
   assert.equal(out.events[1].type, 'gift');
   assert.equal(out.events[1].diamonds, 500);
   assert.equal(out.events[2].type, 'comment');
-  assert.equal(out.events[3].type, 'subscribe');
-  assert.equal(out.events[3].user, 'NewMember');
+  assert.equal(out.events[3].type, 'gift');
+  assert.equal(out.events[3].user, 'StickerFan');
+  assert.equal(out.events[3].diamonds, 200);
+  assert.equal(out.events[4].type, 'subscribe');
+  assert.equal(out.events[4].user, 'NewMember');
 });
 
 test('makeLoyaltyEngine: awards points, enforces comment cooldown, ranks up, and processes !redeem', () => {
@@ -137,11 +151,13 @@ test('makeLoyaltyStore: persists viewers and config across restarts', () => {
   const filePath = join(dir, 'showdeck-loyalty.json');
   try {
     const s1 = makeLoyaltyStore({ filePath });
+    s1.setConfig({ pointsPerComment: 15 });
     s1.adjustPoints('Nova', 650, 'kick');
     s1.flush();
 
     const s2 = makeLoyaltyStore({ filePath });
     const snap = s2.snapshot();
+    assert.equal(snap.config.pointsPerComment, 15);
     assert.equal(snap.totalViewers, 1);
     assert.equal(snap.topViewers[0].user, 'Nova');
     assert.equal(snap.topViewers[0].points, 650);
@@ -177,6 +193,7 @@ test('summarizeSessions: aggregates multi-session analytics, platform mix, peak/
   assert.equal(out.platforms.tiktok, 3);
   assert.equal(out.platforms.twitch, 1);
   assert.equal(out.platforms.youtube, 1);
+  assert.equal(out.totals.peakPerMin, 3);
 });
 
 test('ingestOriginAllowed: permits loopback & official extension header, blocks random sites', () => {

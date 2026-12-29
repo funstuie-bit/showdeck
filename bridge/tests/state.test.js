@@ -13,9 +13,9 @@ import { defaultPackagedDataDir } from '../src/index.js';
 import { parseOverlayOptions, buildWidgetUrl } from '../../ui/js/core/widget-url.js';
 
 test('defaultPackagedDataDir: resolves standard OS app-support paths', () => {
-  assert.equal(defaultPackagedDataDir('darwin', {}, '/Users/alice'), '/Users/alice/Library/Application Support/SHOWDECK');
-  assert.equal(defaultPackagedDataDir('win32', { APPDATA: 'C:\\Users\\alice\\AppData\\Roaming' }, 'C:\\Users\\alice'), 'C:\\Users\\alice\\AppData\\Roaming/SHOWDECK');
-  assert.equal(defaultPackagedDataDir('linux', {}, '/home/alice'), '/home/alice/.local/share/showdeck');
+  assert.equal(defaultPackagedDataDir('darwin', {}, '/Users/alice'), join('/Users/alice', 'Library', 'Application Support', 'SHOWDECK'));
+  assert.equal(defaultPackagedDataDir('win32', { APPDATA: 'C:\\Users\\alice\\AppData\\Roaming' }, 'C:\\Users\\alice'), join('C:\\Users\\alice\\AppData\\Roaming', 'SHOWDECK'));
+  assert.equal(defaultPackagedDataDir('linux', {}, '/home/alice'), join('/home/alice', '.local', 'share', 'showdeck'));
 });
 
 test('makeStateStore: defaults, patch, clamping, featured & disk persistence', () => {
@@ -103,7 +103,6 @@ test('server integration: /state WS sync, /featured DELETE, /api/sounds, /api/se
   const { mkdirSync } = await import('node:fs');
   mkdirSync(uiDir, { recursive: true });
   mkdirSync(sessionsDir, { recursive: true });
-  writeFileSync(join(uiDir, 'index.html'), '<h1>ok</h1>');
   writeFileSync(join(sessionsDir, '2026-12-18-mock.jsonl'), '{"type":"gift","diamonds":50,"ts":1000}\n');
 
   const srv = await start({
@@ -111,7 +110,6 @@ test('server integration: /state WS sync, /featured DELETE, /api/sounds, /api/se
     sessionsDir,
     soundsDir,
     port: 0,
-    onStatus: () => ({ mode: 'mock', source: 'mock' }),
     onConnect: (b) => ({ ok: true, mode: b.mode }),
   });
 
@@ -119,18 +117,35 @@ test('server integration: /state WS sync, /featured DELETE, /api/sounds, /api/se
   const base = `http://127.0.0.1:${port}`;
 
   try {
-    // Open WS and verify initial state hydration + live push on POST /state & DELETE /featured
+    // Open WS with bounded wait & event-driven frame helper (no fixed sleeps)
     const ws = new WebSocket(`ws://127.0.0.1:${port}/events`);
     const msgs = [];
-    await new Promise((resolve, reject) => {
-      ws.on('message', (d) => {
-        msgs.push(JSON.parse(d.toString('utf8')));
-        if (msgs.length === 1) resolve();
-      });
-      ws.on('error', reject);
+    const waiters = [];
+    ws.on('message', (d) => {
+      const parsed = JSON.parse(d.toString('utf8'));
+      msgs.push(parsed);
+      for (let i = waiters.length - 1; i >= 0; i--) {
+        if (waiters[i].pred(parsed)) {
+          const w = waiters.splice(i, 1)[0];
+          clearTimeout(w.timer);
+          w.resolve(parsed);
+        }
+      }
     });
-    assert.equal(msgs[0].type, 'state');
+    const waitForFrame = (pred, label, timeoutMs = 2000) => {
+      const existing = msgs.find(pred);
+      if (existing) return Promise.resolve(existing);
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`timed out waiting for WS frame: ${label}`)), timeoutMs);
+        const onErr = (err) => { clearTimeout(timer); reject(err); };
+        ws.once('error', onErr);
+        waiters.push({ pred, timer, resolve: (m) => { ws.off('error', onErr); resolve(m); } });
+      });
+    };
+    const first = await waitForFrame((m) => m.type === 'state', 'initial state');
+    assert.equal(first.type, 'state');
 
+    const waitGoalFrame = waitForFrame((m) => m.type === 'state' && m.state?.goal?.target === 9000, 'goal=9000');
     const postState = await fetch(base + '/state', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -139,6 +154,7 @@ test('server integration: /state WS sync, /featured DELETE, /api/sounds, /api/se
     assert.equal(postState.status, 200);
     const stJson = await postState.json();
     assert.equal(stJson.goal.target, 9000);
+    await waitGoalFrame;
 
     // Featured POST + DELETE
     const fPost = await fetch(base + '/featured', {
@@ -149,9 +165,11 @@ test('server integration: /state WS sync, /featured DELETE, /api/sounds, /api/se
     assert.equal(fPost.status, 204);
     const fGet = await fetch(base + '/featured');
     assert.equal((await fGet.json()).user, 'bob');
+    const waitClearFrame = waitForFrame((m) => m.type === 'featured' && m.item === null, 'featured clear');
     const fDel = await fetch(base + '/featured', { method: 'DELETE' });
     assert.equal(fDel.status, 204);
     assert.equal((await fetch(base + '/featured')).status, 204);
+    await waitClearFrame;
 
     // CSRF header required on /api/connect
     const noHdr = await fetch(base + '/api/connect', {
@@ -201,11 +219,6 @@ test('server integration: /state WS sync, /featured DELETE, /api/sounds, /api/se
     });
     assert.equal(delSound.status, 200);
     assert.equal((await fetch(base + '/sounds/boom.wav')).status, 404);
-
-    // Wait briefly to confirm WS received broadcast frames
-    await new Promise((r) => setTimeout(r, 40));
-    assert.ok(msgs.some((m) => m.type === 'state' && m.state.goal.target === 9000));
-    assert.ok(msgs.some((m) => m.type === 'featured' && m.item === null));
     ws.close();
   } finally {
     srv.close();

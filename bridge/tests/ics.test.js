@@ -1,5 +1,3 @@
-// ics core tests: exact wire format with RFC 5545 escapes and CRLF, the
-// weekly RRULE line, 75-octet folding, and the buildIcs/parseIcs round trip.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildIcs, parseIcs } from '../../ui/js/core/ics.js';
