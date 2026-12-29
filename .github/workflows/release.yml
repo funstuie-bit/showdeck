@@ -60,11 +60,7 @@ jobs:
           @echo off
           setlocal
           set "SHOWDECK_UI_DIR=%~dp0ui"
-          if not exist "%APPDATA%\SHOWDECK\showdeck.conf" (
-            start "" "%~dp0showdeck.exe" --mock
-          ) else (
-            start "" "%~dp0showdeck.exe"
-          )
+          start "" "%~dp0showdeck.exe"
           "@ | Set-Content -Encoding ASCII "$stage/Start SHOWDECK.bat"
           Compress-Archive -Path "$stage/*" -DestinationPath "dist/SHOWDECK-$ver-windows-x64.zip" -Force
       - uses: actions/upload-artifact@v4
