@@ -6,6 +6,7 @@
 // level so flipping routes and coming back keeps your marks.
 
 import { registerTool, emitStatus } from '../main.js';
+import { el, downloadBlob, downloadText } from '../core/dom-utils.js';
 import {
   formatTC,
   parseTC,
@@ -137,32 +138,11 @@ function ensureStyles() {
   document.head.appendChild(style);
 }
 
-// ---- tiny DOM helpers (createElement only, like main.js) -----------------
-
-function el(tag, cls, text) {
-  const node = document.createElement(tag);
-  if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
-}
-
 function btn(cls, text, onClick, title) {
   const b = el('button', cls, text);
   if (title) b.title = title;
   if (onClick) b.addEventListener('click', onClick);
   return b;
-}
-
-function downloadText(text, filename) {
-  const blob = new Blob([text], { type: 'text/plain; charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // ---- the tool ------------------------------------------------------------
@@ -990,14 +970,7 @@ function buildClips(panel) {
         return;
       }
       const name = 'showdeck-crop-' + String(span.label || 'clip').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.' + ext;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      downloadBlob(blob, name, 2000);
       setCap(
         'captured ' + (outSec - span.inSec).toFixed(1) + 's -> ' + name + ': ' +
         (kb >= 1024 ? (kb / 1024).toFixed(1) + ' MB' : kb.toFixed(1) + ' KB') +

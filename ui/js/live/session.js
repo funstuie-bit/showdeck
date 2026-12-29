@@ -14,6 +14,7 @@ import {
 } from '../core/engage-core.js';
 import { mergeBattleState } from '../core/highlights-core.js';
 import { buildBackupPayload, parseBackupPayload } from '../core/backup-core.js';
+import { downloadText } from '../core/dom-utils.js';
 import { DEFAULT_WHEEL_SLICES, makeSharedDefaults, sanitizeWheelSlices } from '../core/state-defaults.js';
 import * as brandStore from '../store/brand.js';
 import { startBridge, onEvent, sendAction, status as bridgeStatus } from './ws.js';
@@ -1085,15 +1086,7 @@ export async function exportSettingsBackup() {
       };
     }
   } else {
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadText(json, filename, 'application/json');
   }
   addActionLog('exported settings backup: ' + filename);
   return { ok: true, filename, payload };
