@@ -11,9 +11,9 @@
 cask "showdeck" do
   arch arm: "arm64", intel: "x64"
 
-  version "0.12.0"
-  sha256 arm:   "236c41e2363f398e99f04bc67b9209e8dac5a9ad0404384c8d28930a6cd9515b",
-         intel: "64405945ba0677e32899e983a55266e6bea4fdb71f5714507e1d0a7be762c882"
+  version "0.12.1"
+  sha256 arm:   "7911a979417aed58bed0803653ff1cd0e86d8ebcd597f30396d115c406d48615",
+         intel: "daa8218e1c91d82a6cce9a07a613b0ebc84a800269451a04555cbac128b8d95f"
 
   url "https://github.com/funstuie-bit/showdeck/releases/download/v#{version}/SHOWDECK-#{version}-macos-#{arch}.dmg"
   name "SHOWDECK"
